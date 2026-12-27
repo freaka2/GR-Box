@@ -2,6 +2,7 @@ package io.github.freaka2.grbox
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.MacAddress
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -27,12 +28,18 @@ class CameraWifi(context: Context, private val onLost: () -> Unit) {
             .apply { setReferenceCounted(false) }
     }
 
-    suspend fun connect(credentials: WifiCredentials): Network {
+    /** The phone already uses a Wi-Fi network, which many phones have to leave to join the camera. */
+    fun isOnAnotherNetwork(): Boolean =
+        manager.getNetworkCapabilities(manager.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+
+    /** With the camera's [address], Android skips its dialog if the user has already accepted this camera. */
+    suspend fun connect(credentials: WifiCredentials, address: String? = null): Network {
         disconnect()
         val specifier = try {
             WifiNetworkSpecifier.Builder()
                 .setSsid(credentials.ssid)
                 .setWpa2Passphrase(credentials.passphrase)
+                .apply { if (address != null) setBssid(MacAddress.fromString(address)) }
                 .build()
         } catch (e: IllegalArgumentException) {
             throw IOException("Nom ou mot de passe Wi-Fi invalide", e)
@@ -57,7 +64,7 @@ class CameraWifi(context: Context, private val onLost: () -> Unit) {
             }
         }
         callback = networkCallback
-        manager.requestNetwork(request, networkCallback, TIMEOUT_MS)
+        manager.requestNetwork(request, networkCallback, if (address != null) KNOWN_TIMEOUT_MS else TIMEOUT_MS)
         return result.await().also { network = it }
     }
 
@@ -77,6 +84,7 @@ class CameraWifi(context: Context, private val onLost: () -> Unit) {
     }
 
     private companion object {
+        const val KNOWN_TIMEOUT_MS = 20_000
         const val TIMEOUT_MS = 60_000 // Includes the time to accept Android's dialog.
     }
 }

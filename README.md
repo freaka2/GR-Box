@@ -23,6 +23,9 @@ Pentax KF (en Wi-Fi seulement, pas encore testé). Projet non officiel, sans lie
 
 Désinstaller l'application efface les recipes : exporte la bibliothèque avant.
 
+Si le téléphone est déjà sur un autre Wi-Fi, la connexion au GR peut être refusée : déconnecte-le de ce réseau
+et réessaie.
+
 Une connexion manuelle (nom et mot de passe du Wi-Fi) permet de se passer du Bluetooth.
 
 Une photo est considérée comme importée si un fichier de même dossier et de même nom existe déjà dans

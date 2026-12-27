@@ -1,6 +1,8 @@
 package io.github.freaka2.grbox
 
+import android.content.Intent
 import android.graphics.Bitmap
+import android.provider.Settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.freaka2.grbox.core.Photo
@@ -76,6 +79,12 @@ fun ConnectScreen(
     ) {
         Text("GR-Box", style = MaterialTheme.typography.headlineLarge)
         state.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+        if (state.offerWifiSettings) {
+            val context = LocalContext.current
+            OutlinedButton(onClick = { context.startActivity(Intent(Settings.Panel.ACTION_WIFI)) }) {
+                Text("Ouvrir les réglages Wi-Fi")
+            }
+        }
         if (state.step != null) {
             CircularProgressIndicator()
             Text(state.step)

@@ -15,6 +15,8 @@ data class CameraProps(
     val model: String? = null,
     val firmwareVersion: String? = null,
     val battery: Int? = null,
+    /** Address of the camera's Wi-Fi. */
+    val macAddress: String? = null,
 )
 
 @Serializable

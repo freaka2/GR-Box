@@ -46,7 +46,11 @@ data class UiState(
     val progress: ImportProgress? = null,
     /** An import is running, or the camera is being turned off after one. */
     val working: Boolean = false,
+    /** The phone's current Wi-Fi may be what prevents joining the camera. */
+    val offerWifiSettings: Boolean = false,
 )
+
+private val MAC_ADDRESS = Regex("([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
 
 /**
  * The connection to the camera. It belongs to the app, not to a screen, so that an
@@ -111,18 +115,14 @@ class CameraSession(private val application: Application) {
         if (disconnecting || job?.isActive == true) return
         job = scope.launch {
             _state.value = UiState(step = "Connexion…")
+            // Set while joining the camera: the likely culprit if that fails.
+            var otherWifi = false
             try {
                 val target = credentials()
+                otherWifi = wifi.isOnAnotherNetwork()
                 showStep("Connexion au Wi-Fi ${target.ssid}…")
-                val network = try {
-                    wifi.connect(target)
-                } catch (_: IOException) {
-                    // The first attempt can fail when the camera has only just woken up.
-                    showStep("Nouvel essai de connexion au Wi-Fi ${target.ssid}…")
-                    bluetooth.keepWifiOn()
-                    delay(2_000)
-                    wifi.connect(target)
-                }
+                val network = join(target) { showStep("Nouvel essai de connexion au Wi-Fi ${target.ssid}…") }
+                otherWifi = false
                 val camera = openClient(network)
                 showStep("Lecture de la liste des photos…")
                 val loaded = withContext(Dispatchers.IO) {
@@ -135,13 +135,19 @@ class CameraSession(private val application: Application) {
                 }
                 client = camera
                 manualCredentials?.let { settings.remember(_type.value, it) }
+                loaded.camera?.macAddress?.takeIf(MAC_ADDRESS::matches)?.let { settings.rememberAddress(target.ssid, it) }
                 _state.value = loaded
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 release()
                 val reason = e.message ?: "Connexion impossible"
-                _state.value = UiState(message = listOfNotNull(reason, bluetooth.screenOffResult.takeIf { manualCredentials == null }).joinToString("\n"))
+                val lines = listOfNotNull(
+                    reason,
+                    "Ton téléphone est déjà sur un autre Wi-Fi : déconnecte-le, puis réessaie.".takeIf { otherWifi },
+                    bluetooth.screenOffResult.takeIf { manualCredentials == null },
+                )
+                _state.value = UiState(message = lines.joinToString("\n"), offerWifiSettings = otherWifi)
             }
         }
     }
@@ -228,6 +234,19 @@ class CameraSession(private val application: Application) {
         }
     }
 
+    private suspend fun join(target: WifiCredentials, onRetry: () -> Unit): Network {
+        val joined = joinWifi(
+            address = settings.address(target.ssid),
+            beforeRetry = {
+                onRetry()
+                bluetooth.keepWifiOn()
+                delay(2_000)
+            },
+        ) { address -> wifi.connect(target, address) }
+        joined.addressWorked?.let { settings.noteAddress(target.ssid, it) }
+        return joined.network
+    }
+
     private suspend fun isReachable(): Boolean {
         val camera = client ?: return false
         return try {
@@ -245,7 +264,7 @@ class CameraSession(private val application: Application) {
             delay(pause)
             try {
                 val target = credentials ?: bluetooth.restartWifi {}
-                client = openClient(wifi.connect(target))
+                client = openClient(join(target) {})
                 if (isReachable()) return true
             } catch (_: IOException) {
                 // Try again after a longer pause.
@@ -320,6 +339,11 @@ class CameraSession(private val application: Application) {
             withContext(Dispatchers.IO) { camera.powerOff() }
             true
         } catch (_: IOException) {
+            try {
+                bluetooth.stopWifi(andCamera = true)
+            } catch (_: IOException) {
+                // The user is told to check the camera.
+            }
             false
         }
     }

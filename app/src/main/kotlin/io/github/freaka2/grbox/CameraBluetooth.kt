@@ -271,27 +271,47 @@ class CameraBluetooth(private val context: Context) {
     }
 
     /** Turns the camera's Wi-Fi off, and the camera too if this session woke it up. */
-    suspend fun stopWifi() {
+    suspend fun stopWifi(andCamera: Boolean = wokeCamera) {
         if (!connected) return
+        if (wokeCamera) {
+            try {
+                return powerOff()
+            } catch (_: IOException) {
+                // Go on in two steps.
+            }
+        }
         try {
             writeNetworkType(GrBluetooth.NETWORK_OFF)
         } finally {
-            if (wokeCamera) write(GrBluetooth.CAMERA_SERVICE, GrBluetooth.CAMERA_POWER, GrBluetooth.POWER_OFF)
+            if (andCamera) write(GrBluetooth.CAMERA_SERVICE, GrBluetooth.CAMERA_POWER, GrBluetooth.POWER_OFF)
             wokeCamera = false
         }
     }
 
-    /** Turns the camera off. Throws if it did not accept. */
+    /**
+     * Turns the camera off, Wi-Fi included. Throws if it is still on afterwards.
+     *
+     * Its Wi-Fi must not be turned off first: the camera would go back to shooting
+     * and extend its lens, only to be turned off right after.
+     */
     suspend fun powerOff() {
         if (!connected) throw IOException("Bluetooth déconnecté")
-        try {
-            writeNetworkType(GrBluetooth.NETWORK_OFF)
-        } catch (_: IOException) {
-            // Turning the camera off stops its Wi-Fi anyway.
-        }
         write(GrBluetooth.CAMERA_SERVICE, GrBluetooth.CAMERA_POWER, GrBluetooth.POWER_OFF)
+        val off = withTimeoutOrNull(6_000) {
+            // A camera that turns off drops the link.
+            while (connected && !readsAsOff()) delay(500)
+            true
+        }
+        if (off == null) throw IOException("L'appareil ne s'est pas éteint")
         wokeCamera = false
     }
+
+    private suspend fun readsAsOff(): Boolean =
+        try {
+            read(GrBluetooth.CAMERA_SERVICE, GrBluetooth.CAMERA_POWER).firstOrNull() == GrBluetooth.POWER_OFF
+        } catch (_: IOException) {
+            false
+        }
 
     fun close() {
         connected = false
