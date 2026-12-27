@@ -15,6 +15,7 @@ import java.net.HttpURLConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,7 +63,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val target = credentials()
                 showStep("Connexion au Wi-Fi ${target.ssid}…")
-                val network = wifi.connect(target)
+                val network = try {
+                    wifi.connect(target)
+                } catch (_: IOException) {
+                    // The first attempt can fail when the camera has only just woken up.
+                    showStep("Nouvel essai de connexion au Wi-Fi ${target.ssid}…")
+                    bluetooth.keepWifiOn()
+                    delay(2_000)
+                    wifi.connect(target)
+                }
                 val camera = CameraClient { network.openConnection(it) as HttpURLConnection }
                 showStep("Lecture de la liste des photos…")
                 val loaded = withContext(Dispatchers.IO) {

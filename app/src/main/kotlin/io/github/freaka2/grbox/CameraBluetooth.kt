@@ -189,6 +189,18 @@ class CameraBluetooth(private val context: Context) {
         throw IOException("L'appareil n'a pas activé son Wi-Fi", refusal)
     }
 
+    /** Asks for Wi-Fi again if the camera has turned it off since. */
+    suspend fun keepWifiOn() {
+        if (!connected) return
+        try {
+            if (readNetworkType() != GrBluetooth.NETWORK_ACCESS_POINT) {
+                writeNetworkType(GrBluetooth.NETWORK_ACCESS_POINT)
+            }
+        } catch (_: IOException) {
+            // Joining the network will tell whether it is still up.
+        }
+    }
+
     /** Turns the camera's Wi-Fi off, and the camera too if this session woke it up. */
     suspend fun stopWifi() {
         if (!connected) return

@@ -6,8 +6,8 @@ Application Android (10 et plus) pour les Ricoh GR III et GR IIIx. Projet non of
 
 ## État
 
-Prototype du transfert de photos. Il fonctionne sur un vrai GR allumé ; le réveil d'un GR éteint et les
-optimisations de débit de la version 0.2 restent à confirmer.
+Prototype du transfert de photos. Testé sur un vrai GR, allumé ou éteint avec le Bluetooth sur « toujours » :
+environ 3,5 Mo/s.
 
 1. Bluetooth : recherche du GR, appairage, réveil s'il est éteint, activation de son Wi-Fi.
 2. Wi-Fi : connexion au réseau du GR, le téléphone gardant ses données mobiles.
