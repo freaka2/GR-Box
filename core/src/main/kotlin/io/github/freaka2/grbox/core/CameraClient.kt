@@ -85,6 +85,9 @@ class CameraClient(
             total
         }
 
+    /** Turns the camera off. */
+    fun powerOff() = request("device/finish", body = "{}") { it.inputStream.readBytes() }
+
     private fun <T> getJson(path: String, serializer: kotlinx.serialization.KSerializer<T>): T {
         val body = request(path) { it.inputStream.readBytes().toString(Charsets.UTF_8) }
         return try {
@@ -94,11 +97,17 @@ class CameraClient(
         }
     }
 
-    private fun <T> request(path: String, read: (HttpURLConnection) -> T): T {
+    private fun <T> request(path: String, body: String? = null, read: (HttpURLConnection) -> T): T {
         val connection = open(URL("$baseUrl/$path"))
         try {
             connection.connectTimeout = TIMEOUT_MS
             connection.readTimeout = TIMEOUT_MS
+            if (body != null) {
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.outputStream.use { it.write(body.toByteArray()) }
+            }
             val status = connection.responseCode
             if (status != HttpURLConnection.HTTP_OK) throw IOException("L'appareil a répondu $status ($path)")
             // Once read to the end, the connection is reused for the next request.

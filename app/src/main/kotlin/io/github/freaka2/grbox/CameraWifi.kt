@@ -19,9 +19,13 @@ class CameraWifi(context: Context, private val onLost: () -> Unit) {
     private var network: Network? = null
 
     // Without it, Android lets the Wi-Fi chip doze between packets, which slows transfers down.
-    private val lock = context.getSystemService(WifiManager::class.java)
-        .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "GR-Box:import")
-        .apply { setReferenceCounted(false) }
+    // Low latency only works with the screen on; the other mode takes over on Android 10 to 13.
+    @Suppress("DEPRECATION")
+    private val locks = listOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF).map {
+        context.getSystemService(WifiManager::class.java)
+            .createWifiLock(it, "GR-Box:import")
+            .apply { setReferenceCounted(false) }
+    }
 
     suspend fun connect(credentials: WifiCredentials): Network {
         disconnect()
@@ -57,7 +61,7 @@ class CameraWifi(context: Context, private val onLost: () -> Unit) {
         return result.await().also { network = it }
     }
 
-    fun setFullSpeed(enabled: Boolean) = if (enabled) lock.acquire() else lock.release()
+    fun setFullSpeed(enabled: Boolean) = locks.forEach { if (enabled) it.acquire() else it.release() }
 
     /** Link quality, to tell a weak signal from a slow camera. Null before Android 12. */
     fun describeLink(): String? {

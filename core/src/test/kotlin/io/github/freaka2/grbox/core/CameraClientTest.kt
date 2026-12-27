@@ -14,8 +14,10 @@ import org.junit.Test
 
 class CameraClientTest {
     private val replies = mutableMapOf<String, Pair<Int, ByteArray>>()
+    private val requests = mutableListOf<String>()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/") { exchange ->
+            requests += exchange.requestMethod + " " + exchange.requestURI
             val (status, body) = replies[exchange.requestURI.toString()] ?: (404 to ByteArray(0))
             exchange.sendResponseHeaders(status, if (body.isEmpty()) -1 else body.size.toLong())
             exchange.responseBody.use { it.write(body) }
@@ -80,6 +82,12 @@ class CameraClientTest {
         assertArrayEquals(original, out.toByteArray())
         assertEquals(200_000L, progress)
         assertEquals("small", client.thumbnail(photo).toString(Charsets.UTF_8))
+    }
+
+    @Test fun `turns the camera off with a POST`() {
+        reply("/v1/device/finish", "{}")
+        client.powerOff()
+        assertEquals(listOf("POST /v1/device/finish"), requests)
     }
 
     @Test fun `fails when the connection drops mid-file`() {

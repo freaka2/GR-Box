@@ -29,6 +29,9 @@ object GrBluetooth {
     /** The camera is off, with only Bluetooth alive. */
     const val MODE_BLUETOOTH_ONLY: Byte = 2
 
+    /** Transfers while the camera is off. Some GR III refuse to be put in this mode. */
+    const val MODE_POWER_OFF_TRANSFER: Byte = 4
+
     val WLAN_SERVICE: UUID = UUID.fromString("F37F568F-9071-445D-A938-5441F2E82399")
     val NETWORK_TYPE: UUID = UUID.fromString("9111CDD0-9F01-45C4-A2D4-E09E8FB0424D")
     val SSID: UUID = UUID.fromString("90638E5A-E77D-409D-B550-78F7E1CA5AB4")

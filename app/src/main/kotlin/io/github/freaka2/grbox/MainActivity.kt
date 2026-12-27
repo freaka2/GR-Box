@@ -1,63 +1,110 @@
 package io.github.freaka2.grbox
 
 import android.Manifest
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.activity.viewModels
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 class MainActivity : ComponentActivity() {
-    private val viewModel: MainViewModel by viewModels()
+    private val session by lazy { (application as GrBoxApplication).session }
+    private val recipes: RecipesViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        session.onScreenOpened()
+        val bars = SystemBarStyle.dark(Color.TRANSPARENT)
+        enableEdgeToEdge(bars, bars)
         setContent {
-            val state by viewModel.state.collectAsStateWithLifecycle()
+            val state by session.state.collectAsStateWithLifecycle()
+            val recipesState by recipes.state.collectAsStateWithLifecycle()
+            var screenOff by rememberSaveable { mutableStateOf(false) }
             val permissions = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestMultiplePermissions(),
             ) { granted ->
-                if (granted.values.all { it }) {
-                    viewModel.connectWithBluetooth()
+                if (granted.filterKeys { it in BLUETOOTH_PERMISSIONS }.values.all { it }) {
+                    session.connectWithBluetooth(screenOff)
                 } else {
-                    viewModel.showMessage("Autorisation Bluetooth refusée. Tu peux te connecter manuellement.")
+                    session.showMessage("Autorisation Bluetooth refusée. Tu peux te connecter manuellement.")
                 }
             }
-            // Android may suspend Wi-Fi transfers once the screen is off.
-            LaunchedEffect(state.progress != null) {
+            // The guide is read with both hands on the camera.
+            val keepOn = recipesState.page is RecipePage.Guide
+            LaunchedEffect(keepOn) {
                 val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                if (state.progress != null) window.addFlags(flag) else window.clearFlags(flag)
+                if (keepOn) window.addFlags(flag) else window.clearFlags(flag)
             }
             GrBoxTheme {
-                if (state.camera == null) {
-                    ConnectScreen(
-                        state = state,
-                        onBluetooth = { permissions.launch(BLUETOOTH_PERMISSIONS) },
-                        onManual = viewModel::connectManually,
-                        onCancel = { viewModel.disconnect() },
-                    )
-                } else {
-                    PhotosScreen(
-                        state = state,
-                        thumbnail = viewModel::thumbnail,
-                        onImport = viewModel::import,
-                        onCancelImport = viewModel::cancelImport,
-                        onDisconnect = { viewModel.disconnect() },
-                    )
+                var tab by rememberSaveable { mutableStateOf(Section.PHOTOS) }
+                Column {
+                    Box(Modifier.weight(1f)) {
+                        when (tab) {
+                            Section.PHOTOS ->
+                                if (state.camera == null) {
+                                    ConnectScreen(
+                                        state = state,
+                                        screenOff = screenOff,
+                                        onScreenOff = { screenOff = it },
+                                        onBluetooth = { permissions.launch(BLUETOOTH_PERMISSIONS + NOTIFICATIONS) },
+                                        onManual = session::connectManually,
+                                        onCancel = { session.disconnect() },
+                                    )
+                                } else {
+                                    PhotosScreen(
+                                        state = state,
+                                        thumbnail = session::thumbnail,
+                                        onImport = session::import,
+                                        onCancelImport = session::cancelImport,
+                                        onDisconnect = { session.disconnect() },
+                                    )
+                                }
+                            Section.RECIPES -> RecipesScreen(recipesState, recipes)
+                        }
+                    }
+                    SecondaryTabRow(tab.ordinal) {
+                        for (entry in Section.entries) {
+                            Tab(tab == entry, { tab = entry }, text = { Text(entry.label) })
+                        }
+                    }
                 }
             }
         }
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) session.onScreenClosed()
+    }
+
+    private enum class Section(val label: String) { PHOTOS("Photos"), RECIPES("Recipes") }
+
     private companion object {
+        /** Optional: imports work without it, but show nothing while the app is closed. */
+        val NOTIFICATIONS =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                emptyArray()
+            }
         val BLUETOOTH_PERMISSIONS =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)

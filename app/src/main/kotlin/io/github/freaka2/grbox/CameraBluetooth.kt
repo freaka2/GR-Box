@@ -47,6 +47,11 @@ class CameraBluetooth(private val context: Context) {
     private var gatt: BluetoothGatt? = null
     @Volatile private var connected = false
     private var wokeCamera = false
+    private var tryScreenOff = false
+
+    /** How the last attempt to leave the screen off went, or null if there was none. */
+    var screenOffResult: String? = null
+        private set
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
@@ -116,9 +121,14 @@ class CameraBluetooth(private val context: Context) {
         awaitClose { if (adapter.isEnabled) scanner.stopScan(scanCallback) }
     }
 
-    /** Finds the camera, pairs and wakes it if needed, turns its Wi-Fi on and returns the network to join. */
-    suspend fun startWifi(onStep: (String) -> Unit): WifiCredentials {
+    /**
+     * Finds the camera, pairs and wakes it if needed, turns its Wi-Fi on and returns the network to join.
+     * With [screenOff], first asks a powered-off camera for Wi-Fi without waking it.
+     */
+    suspend fun startWifi(screenOff: Boolean, onStep: (String) -> Unit): WifiCredentials {
         wokeCamera = false
+        tryScreenOff = screenOff
+        screenOffResult = null
         onStep("Recherche de l'appareil…")
         val device = step(
             20_000,
@@ -152,7 +162,7 @@ class CameraBluetooth(private val context: Context) {
         perform(15_000) { gatt?.discoverServices() == true }
 
         val mode = read(GrBluetooth.CAMERA_SERVICE, GrBluetooth.OPERATION_MODE).firstOrNull()
-        if (mode == GrBluetooth.MODE_BLUETOOTH_ONLY) {
+        if (mode == GrBluetooth.MODE_BLUETOOTH_ONLY && !startWifiScreenOff(onStep)) {
             onStep("Réveil de l'appareil…")
             wokeCamera = true
             try {
@@ -189,6 +199,44 @@ class CameraBluetooth(private val context: Context) {
         throw IOException("L'appareil n'a pas activé son Wi-Fi", refusal)
     }
 
+    /** Experimental. Returns false if the camera has to be woken up instead. */
+    private suspend fun startWifiScreenOff(onStep: (String) -> Unit): Boolean {
+        if (!tryScreenOff) return false
+        tryScreenOff = false // A new link after a failure goes the usual way.
+        onStep("Essai sans allumer l'écran…")
+        screenOffResult = "Écran éteint : liaison coupée pendant l'essai"
+        if (acceptsWifi()) {
+            screenOffResult = "Écran éteint : accepté directement"
+            return true
+        }
+        val modeAccepted = try {
+            write(GrBluetooth.CAMERA_SERVICE, GrBluetooth.OPERATION_MODE, GrBluetooth.MODE_POWER_OFF_TRANSFER)
+            true
+        } catch (e: IOException) {
+            if (!connected) throw e
+            false
+        }
+        if (modeAccepted && acceptsWifi()) {
+            screenOffResult = "Écran éteint : accepté en mode transfert"
+            return true
+        }
+        screenOffResult = "Écran éteint : refusé par l'appareil" + if (modeAccepted) " (Wi-Fi)" else " (mode et Wi-Fi)"
+        return false
+    }
+
+    private suspend fun acceptsWifi(): Boolean {
+        try {
+            writeNetworkType(GrBluetooth.NETWORK_ACCESS_POINT)
+            repeat(4) {
+                delay(500)
+                if (readNetworkType() == GrBluetooth.NETWORK_ACCESS_POINT) return true
+            }
+        } catch (e: IOException) {
+            if (!connected) throw e
+        }
+        return false
+    }
+
     /** Asks for Wi-Fi again if the camera has turned it off since. */
     suspend fun keepWifiOn() {
         if (!connected) return
@@ -210,6 +258,18 @@ class CameraBluetooth(private val context: Context) {
             if (wokeCamera) write(GrBluetooth.CAMERA_SERVICE, GrBluetooth.CAMERA_POWER, GrBluetooth.POWER_OFF)
             wokeCamera = false
         }
+    }
+
+    /** Turns the camera off. Throws if it did not accept. */
+    suspend fun powerOff() {
+        if (!connected) throw IOException("Bluetooth déconnecté")
+        try {
+            writeNetworkType(GrBluetooth.NETWORK_OFF)
+        } catch (_: IOException) {
+            // Turning the camera off stops its Wi-Fi anyway.
+        }
+        write(GrBluetooth.CAMERA_SERVICE, GrBluetooth.CAMERA_POWER, GrBluetooth.POWER_OFF)
+        wokeCamera = false
     }
 
     fun close() {

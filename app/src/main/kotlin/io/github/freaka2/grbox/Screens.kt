@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -41,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.freaka2.grbox.core.Photo
 import io.github.freaka2.grbox.core.PhotoKind
@@ -55,6 +58,8 @@ fun GrBoxTheme(content: @Composable () -> Unit) {
 @Composable
 fun ConnectScreen(
     state: UiState,
+    screenOff: Boolean,
+    onScreenOff: (Boolean) -> Unit,
     onBluetooth: () -> Unit,
     onManual: (String, String) -> Unit,
     onCancel: () -> Unit,
@@ -74,6 +79,13 @@ fun ConnectScreen(
         } else {
             Text("Active le Bluetooth de l'appareil photo, puis connecte-toi. Il peut rester éteint si son Bluetooth est réglé sur « toujours ».")
             Button(onClick = onBluetooth, modifier = Modifier.fillMaxWidth()) { Text("Connecter mon GR") }
+            Row(
+                Modifier.fillMaxWidth().toggleable(screenOff, role = Role.Switch, onValueChange = onScreenOff),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Garder l'écran du GR éteint (expérimental)", Modifier.weight(1f))
+                Switch(screenOff, onCheckedChange = null)
+            }
             Text(
                 "Connexion manuelle",
                 style = MaterialTheme.typography.titleMedium,
@@ -100,7 +112,7 @@ fun ConnectScreen(
 fun PhotosScreen(
     state: UiState,
     thumbnail: suspend (Photo) -> Bitmap?,
-    onImport: (List<Photo>) -> Unit,
+    onImport: (photos: List<Photo>, powerOff: Boolean) -> Unit,
     onCancelImport: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
@@ -160,11 +172,11 @@ fun PhotosScreen(
             val target = chosen.ifEmpty { fresh }
             Button(
                 onClick = {
-                    onImport(target)
+                    onImport(target, false)
                     selection = emptySet()
                 },
                 enabled = target.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             ) {
                 Text(
                     when {
@@ -174,6 +186,14 @@ fun PhotosScreen(
                     },
                 )
             }
+            OutlinedButton(
+                onClick = {
+                    onImport(target, true)
+                    selection = emptySet()
+                },
+                enabled = target.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            ) { Text("Importer et éteindre le GR") }
         }
     }
 }

@@ -4,14 +4,22 @@ Vibe coded App for GRIII/X
 
 Application Android (10 et plus) pour les Ricoh GR III et GR IIIx. Projet non officiel, sans lien avec Ricoh.
 
-## État
+## Fonctions
 
-Prototype du transfert de photos. Testé sur un vrai GR, allumé ou éteint avec le Bluetooth sur « toujours » :
-environ 3,5 Mo/s.
+**Photos** (testé sur un vrai GR, allumé ou éteint avec le Bluetooth sur « toujours » : environ 3,5 Mo/s)
 
 1. Bluetooth : recherche du GR, appairage, réveil s'il est éteint, activation de son Wi-Fi.
 2. Wi-Fi : connexion au réseau du GR, le téléphone gardant ses données mobiles.
-3. Import des nouveaux JPEG, DNG et MOV dans `Pictures/GR-Box` et `Movies/GR-Box`.
+3. Import des nouveaux JPEG, DNG et MOV dans `Pictures/GR-Box` et `Movies/GR-Box`, y compris téléphone
+   verrouillé, avec extinction du GR à la fin si on le demande.
+
+**Recipes**
+
+- Bibliothèque : création, favorites, recherche, partage par message, export et import en fichier.
+- Saisie guidée, réglage par réglage, dans Custom1 ou Custom2. Le GR III ne permet pas d'écrire une recipe
+  depuis le téléphone.
+
+Désinstaller l'application efface les recipes : exporte la bibliothèque avant.
 
 Une connexion manuelle (nom et mot de passe du Wi-Fi) permet de se passer du Bluetooth.
 
@@ -23,11 +31,11 @@ GR-Box. Si la numérotation du GR repart de zéro, sélectionne les photos à la
 Il faut un JDK 17 ou plus et le SDK Android 36.
 
 ```sh
-./gradlew :core:test :app:assembleDebug
+./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
 ```
 
 - `core` : protocole et client HTTP, en Kotlin pur, testés sans Android.
-- `app` : Bluetooth, Wi-Fi, galerie et interface.
+- `app` : Bluetooth, Wi-Fi, galerie, recipes et interface.
 
 ## Sources du protocole
 

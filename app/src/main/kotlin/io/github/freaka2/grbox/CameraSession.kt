@@ -5,16 +5,16 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.util.LruCache
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import io.github.freaka2.grbox.core.CameraClient
 import io.github.freaka2.grbox.core.CameraProps
 import io.github.freaka2.grbox.core.Photo
 import java.io.IOException
 import java.net.HttpURLConnection
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,28 +37,53 @@ data class UiState(
     val photos: List<Photo> = emptyList(),
     val imported: Set<String> = emptySet(),
     val progress: ImportProgress? = null,
+    /** An import is running, or the camera is being turned off after one. */
+    val working: Boolean = false,
 )
 
-class MainViewModel(application: Application) : AndroidViewModel(application) {
+/**
+ * The connection to the camera. It belongs to the app, not to a screen, so that an
+ * import goes on while the phone is locked or the app is closed.
+ */
+class CameraSession(private val application: Application) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(UiState())
     val state = _state.asStateFlow()
 
     private val bluetooth = CameraBluetooth(application)
-    private val wifi = CameraWifi(application) { disconnect("Connexion à l'appareil perdue") }
+    private val wifi = CameraWifi(application) {
+        scope.launch {
+            // Expected when we are the ones disconnecting.
+            if (client != null) disconnect("Connexion à l'appareil perdue")
+        }
+    }
     private val gallery = Gallery(application)
     private val thumbnails = LruCache<String, Bitmap>(300)
     private val thumbnailRequests = Semaphore(2)
     private var client: CameraClient? = null
     private var job: Job? = null
+    private var disconnecting = false
+    private var screenOpen = false
 
-    fun connectWithBluetooth() = connect { bluetooth.startWifi(::showStep) }
+    fun onScreenOpened() {
+        screenOpen = true
+    }
+
+    /** Leaves the camera alone once the app is closed, after the current import if there is one. */
+    fun onScreenClosed() {
+        screenOpen = false
+        if (!_state.value.working && client != null) disconnect()
+    }
+
+    fun connectWithBluetooth(screenOff: Boolean) =
+        connect { bluetooth.startWifi(screenOff, ::showStep) }
 
     fun connectManually(ssid: String, passphrase: String) =
         connect { WifiCredentials(ssid.trim(), passphrase.trim()) }
 
     private fun connect(credentials: suspend () -> WifiCredentials) {
-        if (job?.isActive == true) return
-        job = viewModelScope.launch {
+        if (disconnecting || job?.isActive == true) return
+        job = scope.launch {
             _state.value = UiState(step = "Connexion…")
             try {
                 val target = credentials()
@@ -79,6 +104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         camera = camera.props(),
                         photos = camera.photos().asReversed(),
                         imported = gallery.importedPaths(),
+                        message = bluetooth.screenOffResult,
                     )
                 }
                 client = camera
@@ -87,16 +113,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (e: Exception) {
                 release()
-                _state.value = UiState(message = e.message ?: "Connexion impossible")
+                val reason = e.message ?: "Connexion impossible"
+                _state.value = UiState(message = listOfNotNull(reason, bluetooth.screenOffResult).joinToString("\n"))
             }
         }
     }
 
-    fun import(photos: List<Photo>) {
+    /** With [powerOff], turns the camera off once every photo has been imported. */
+    fun import(photos: List<Photo>, powerOff: Boolean) {
         val camera = client ?: return
-        if (photos.isEmpty() || job?.isActive == true) return
-        job = viewModelScope.launch {
-            _state.update { it.copy(message = null) }
+        if (photos.isEmpty() || disconnecting || job?.isActive == true) return
+        job = scope.launch {
+            _state.update { it.copy(message = null, working = true) }
             val start = SystemClock.elapsedRealtime()
             var bytes = 0L
             var done = 0
@@ -108,6 +136,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             publish(0)
+            TransferService.start(application)
             var error: String? = null
             wifi.setFullSpeed(true)
             try {
@@ -136,11 +165,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 wifi.setFullSpeed(false)
                 val last = _state.value.progress
                 val link = wifi.describeLink()
+                // Stay at work until the camera has been dealt with.
+                val notDone = powerOff && done == photos.size || !screenOpen
                 _state.update { state ->
                     val summary = "$done sur ${photos.size} importées" +
                         (last?.let { " (%.1f Mo/s)".format(it.megabytesPerSecond) } ?: "")
-                    state.copy(progress = null, message = listOfNotNull(error, summary, link).joinToString("\n"))
+                    state.copy(progress = null, working = notDone, message = listOfNotNull(error, summary, link).joinToString("\n"))
                 }
+            }
+            val complete = done == photos.size
+            if (powerOff && !complete) {
+                _state.update { it.copy(message = "${it.message}\nLe GR n'a pas été éteint.") }
+            }
+            if (powerOff && complete) {
+                disconnect(_state.value.message, powerOff = true)
+            } else if (!screenOpen) {
+                disconnect(_state.value.message)
             }
         }
     }
@@ -166,20 +206,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun disconnect(message: String? = null) {
-        viewModelScope.launch {
-            job?.cancel()
-            job?.join()
+    fun disconnect(message: String? = null, powerOff: Boolean = false) {
+        if (disconnecting) return
+        disconnecting = true
+        val current = job
+        scope.launch {
+            // The import itself may be the caller, about to end.
+            current?.cancel()
+            current?.join()
+            val camera = client
             client = null
             thumbnails.evictAll()
-            _state.value = UiState(message = message)
+            _state.value = UiState(message = message, working = _state.value.working)
             try {
-                bluetooth.stopWifi()
+                if (powerOff) {
+                    val off = powerOff(camera)
+                    val result = if (off) "GR éteint." else "Le GR n'a pas confirmé son extinction : vérifie-le."
+                    _state.update { it.copy(message = listOfNotNull(message, result).joinToString("\n")) }
+                } else {
+                    bluetooth.stopWifi()
+                }
             } catch (_: IOException) {
                 // The camera may already be off.
             } finally {
                 release()
+                disconnecting = false
+                _state.update { it.copy(working = false) }
             }
+        }
+    }
+
+    /** Bluetooth first, then Wi-Fi when there is no Bluetooth link. */
+    private suspend fun powerOff(camera: CameraClient?): Boolean {
+        try {
+            bluetooth.powerOff()
+            return true
+        } catch (_: IOException) {
+            if (camera == null) return false
+        }
+        return try {
+            withContext(Dispatchers.IO) { camera.powerOff() }
+            true
+        } catch (_: IOException) {
+            false
         }
     }
 
@@ -191,6 +260,4 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         wifi.disconnect()
         bluetooth.close()
     }
-
-    override fun onCleared() = release()
 }
