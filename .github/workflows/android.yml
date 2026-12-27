@@ -14,7 +14,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: gradle
+      # setup-java's own cache starts from nothing whenever a build file changes, even for a new
+      # version number, and Maven Central then refuses some of the downloads (429).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+            ~/.m2/repository/org/robolectric
+          key: gradle-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', '**/*.gradle.kts') }}
+          restore-keys: gradle-
       - run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
       - uses: actions/upload-artifact@v4
         with:
