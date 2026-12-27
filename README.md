@@ -15,6 +15,9 @@ Pentax KF (en Wi-Fi seulement, pas encore testé). Projet non officiel, sans lie
    verrouillé, avec extinction du GR à la fin si on le demande. Après une coupure, l'import
    se reconnecte et reprend à la photo interrompue.
 
+Un seul bouton peut enchaîner le tout : connexion, import des nouvelles photos (ou des JPEG seulement),
+extinction du GR. Une photo supprimée du téléphone mais encore sur la carte compte comme nouvelle.
+
 **Recipes**
 
 - Bibliothèque : création, favorites, recherche, partage par message, export et import en fichier.

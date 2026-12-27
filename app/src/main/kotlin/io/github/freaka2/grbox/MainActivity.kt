@@ -43,11 +43,17 @@ class MainActivity : ComponentActivity() {
                 ActivityResultContracts.RequestMultiplePermissions(),
             ) {}
             var screenOff by rememberSaveable { mutableStateOf(false) }
+            var jpegOnly by remember { mutableStateOf(session.settings.jpegOnly) }
+            var importNew by rememberSaveable { mutableStateOf(false) }
             val permissions = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestMultiplePermissions(),
             ) { granted ->
                 if (granted.filterKeys { it in BLUETOOTH_PERMISSIONS }.values.all { it }) {
-                    session.connectWithBluetooth(screenOff)
+                    if (importNew) {
+                        session.importNewAndPowerOff(screenOff, jpegOnly)
+                    } else {
+                        session.connectWithBluetooth(screenOff)
+                    }
                 } else {
                     session.showMessage("Autorisation Bluetooth refusée. Tu peux te connecter manuellement.")
                 }
@@ -72,7 +78,19 @@ class MainActivity : ComponentActivity() {
                                         onType = session::selectType,
                                         screenOff = screenOff,
                                         onScreenOff = { screenOff = it },
-                                        onBluetooth = { permissions.launch(BLUETOOTH_PERMISSIONS + NOTIFICATIONS) },
+                                        jpegOnly = jpegOnly,
+                                        onJpegOnly = {
+                                            jpegOnly = it
+                                            session.settings.jpegOnly = it
+                                        },
+                                        onImportNew = {
+                                            importNew = true
+                                            permissions.launch(BLUETOOTH_PERMISSIONS + NOTIFICATIONS)
+                                        },
+                                        onBluetooth = {
+                                            importNew = false
+                                            permissions.launch(BLUETOOTH_PERMISSIONS + NOTIFICATIONS)
+                                        },
                                         onManual = { ssid, passphrase ->
                                             notifications.launch(NOTIFICATIONS)
                                             session.connectManually(ssid, passphrase)

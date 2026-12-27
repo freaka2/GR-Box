@@ -44,7 +44,7 @@ data class UiState(
     val photos: List<Photo> = emptyList(),
     val imported: Set<String> = emptySet(),
     val progress: ImportProgress? = null,
-    /** An import is running, or the camera is being turned off after one. */
+    /** The phone may be locked: an import is running, or being prepared or wrapped up. */
     val working: Boolean = false,
     /** The phone's current Wi-Fi may be what prevents joining the camera. */
     val offerWifiSettings: Boolean = false,
@@ -111,44 +111,79 @@ class CameraSession(private val application: Application) {
     fun connectManually(ssid: String, passphrase: String) =
         connect { WifiCredentials(ssid.trim(), passphrase.trim()).also { manualCredentials = it } }
 
+    /** Connects, imports what is new and turns the camera off, with nothing else to press. */
+    fun importNewAndPowerOff(screenOff: Boolean, jpegOnly: Boolean) {
+        if (disconnecting || job?.isActive == true) return
+        job = scope.launch {
+            _state.value = UiState(step = "Connexion…", working = true)
+            // Now rather than with the import: Android wants the app to be on screen.
+            TransferService.start(application)
+            manualCredentials = null
+            if (!open { bluetooth.startWifi(screenOff, ::showStep) }) return@launch
+            val photos = newPhotos(_state.value.photos, _state.value.imported, jpegOnly)
+            if (photos.isEmpty()) {
+                val what = if (jpegOnly) "Aucun nouveau JPEG." else "Aucune nouvelle photo."
+                disconnect(listOfNotNull(what, _state.value.message).joinToString("\n"), powerOff = true)
+            } else {
+                // Nobody is watching: what could not be imported stays on the card for next time.
+                transfer(photos, powerOff = true, evenIfIncomplete = true)
+            }
+        }
+    }
+
     private fun connect(credentials: suspend () -> WifiCredentials) {
         if (disconnecting || job?.isActive == true) return
         job = scope.launch {
             _state.value = UiState(step = "Connexion…")
-            // Set while joining the camera: the likely culprit if that fails.
-            var otherWifi = false
-            try {
-                val target = credentials()
-                otherWifi = wifi.isOnAnotherNetwork()
-                showStep("Connexion au Wi-Fi ${target.ssid}…")
-                val network = join(target) { showStep("Nouvel essai de connexion au Wi-Fi ${target.ssid}…") }
-                otherWifi = false
-                val camera = openClient(network)
-                showStep("Lecture de la liste des photos…")
-                val loaded = withContext(Dispatchers.IO) {
-                    UiState(
-                        camera = camera.props(),
-                        photos = camera.photos().asReversed(),
-                        imported = gallery.importedPaths(),
-                        message = bluetooth.screenOffResult.takeIf { manualCredentials == null },
-                    )
-                }
-                client = camera
-                manualCredentials?.let { settings.remember(_type.value, it) }
-                loaded.camera?.macAddress?.takeIf(MAC_ADDRESS::matches)?.let { settings.rememberAddress(target.ssid, it) }
-                _state.value = loaded
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                release()
-                val reason = e.message ?: "Connexion impossible"
-                val lines = listOfNotNull(
-                    reason,
-                    "Ton téléphone est déjà sur un autre Wi-Fi : déconnecte-le, puis réessaie.".takeIf { otherWifi },
-                    bluetooth.screenOffResult.takeIf { manualCredentials == null },
+            open(credentials)
+        }
+    }
+
+    private suspend fun open(credentials: suspend () -> WifiCredentials): Boolean {
+        // Set while joining the camera: the likely culprit if that fails.
+        var otherWifi = false
+        try {
+            val target = credentials()
+            otherWifi = wifi.isOnAnotherNetwork()
+            showStep("Connexion au Wi-Fi ${target.ssid}…")
+            val network = join(target) { showStep("Nouvel essai de connexion au Wi-Fi ${target.ssid}…") }
+            otherWifi = false
+            val camera = openClient(network)
+            showStep("Lecture de la liste des photos…")
+            val loaded = withContext(Dispatchers.IO) {
+                UiState(
+                    camera = camera.props(),
+                    photos = camera.photos().asReversed(),
+                    imported = gallery.importedPaths(),
+                    message = bluetooth.screenOffResult.takeIf { manualCredentials == null },
+                    working = _state.value.working,
                 )
-                _state.value = UiState(message = lines.joinToString("\n"), offerWifiSettings = otherWifi)
             }
+            client = camera
+            manualCredentials?.let { settings.remember(_type.value, it) }
+            loaded.camera?.macAddress?.takeIf(MAC_ADDRESS::matches)?.let { settings.rememberAddress(target.ssid, it) }
+            _state.value = loaded
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (_state.value.working) {
+                // Nobody is watching: do not leave on a camera that was woken up for this.
+                try {
+                    bluetooth.stopWifi()
+                } catch (_: IOException) {
+                    // Out of reach.
+                }
+            }
+            release()
+            val reason = e.message ?: "Connexion impossible"
+            val lines = listOfNotNull(
+                reason,
+                "Ton téléphone est déjà sur un autre Wi-Fi : déconnecte-le, puis réessaie.".takeIf { otherWifi },
+                bluetooth.screenOffResult.takeIf { manualCredentials == null },
+            )
+            _state.value = UiState(message = lines.joinToString("\n"), offerWifiSettings = otherWifi)
+            return false
         }
     }
 
@@ -157,80 +192,86 @@ class CameraSession(private val application: Application) {
         if (client == null || photos.isEmpty() || disconnecting || job?.isActive == true) return
         job = scope.launch {
             _state.update { it.copy(message = null, working = true) }
-            val start = SystemClock.elapsedRealtime()
-            var bytes = 0L
-            var done = 0
-            fun publish(current: Long) {
-                val seconds = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1) / 1000.0
-                val total = bytes + current
-                _state.update {
-                    it.copy(progress = ImportProgress(done, photos.size, total, total / 1_000_000.0 / seconds))
-                }
-            }
-            publish(0)
             TransferService.start(application)
-            wifi.setFullSpeed(true)
-            var result = ImportResult(0, 0, 0)
-            var asleep = 0
-            try {
-                val runner = ImportRunner(
-                    fetch = { photo ->
-                        val current = client ?: throw IOException("Déconnecté")
-                        withContext(Dispatchers.IO) {
-                            var lastUpdate = 0L
-                            gallery.save(photo) { out ->
-                                bytes += current.download(photo, out) { received ->
-                                    ensureActive()
-                                    val now = SystemClock.elapsedRealtime()
-                                    if (now - lastUpdate > 250) {
-                                        lastUpdate = now
-                                        publish(received)
-                                    }
+            transfer(photos, powerOff)
+        }
+    }
+
+    private suspend fun transfer(photos: List<Photo>, powerOff: Boolean, evenIfIncomplete: Boolean = false) {
+        val start = SystemClock.elapsedRealtime()
+        var bytes = 0L
+        var done = 0
+        fun publish(current: Long) {
+            val seconds = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1) / 1000.0
+            val total = bytes + current
+            _state.update {
+                it.copy(progress = ImportProgress(done, photos.size, total, total / 1_000_000.0 / seconds))
+            }
+        }
+        publish(0)
+        wifi.setFullSpeed(true)
+        var result = ImportResult(0, 0, 0)
+        var asleep = 0
+        var ended = false
+        try {
+            val runner = ImportRunner(
+                fetch = { photo ->
+                    val current = client ?: throw IOException("Déconnecté")
+                    withContext(Dispatchers.IO) {
+                        var lastUpdate = 0L
+                        gallery.save(photo) { out ->
+                            bytes += current.download(photo, out) { received ->
+                                ensureActive()
+                                val now = SystemClock.elapsedRealtime()
+                                if (now - lastUpdate > 250) {
+                                    lastUpdate = now
+                                    publish(received)
                                 }
                             }
                         }
-                        done++
-                        _state.update { it.copy(imported = it.imported + photo.path) }
+                    }
+                    done++
+                    _state.update { it.copy(imported = it.imported + photo.path) }
+                    publish(0)
+                },
+                isReachable = ::isReachable,
+                reconnect = {
+                    _state.update { it.copy(progress = it.progress?.copy(reconnecting = true)) }
+                    reconnect().also {
+                        if (bluetooth.wasAsleep) asleep++
                         publish(0)
-                    },
-                    isReachable = ::isReachable,
-                    reconnect = {
-                        _state.update { it.copy(progress = it.progress?.copy(reconnecting = true)) }
-                        reconnect().also {
-                            if (bluetooth.wasAsleep) asleep++
-                            publish(0)
-                        }
-                    },
-                )
-                // Oldest first, so that the gallery keeps the shooting order.
-                result = runner.run(photos.asReversed())
-            } finally {
-                wifi.setFullSpeed(false)
-                val last = _state.value.progress
-                val lines = listOfNotNull(
-                    result.error,
-                    "$done sur ${photos.size} importées" +
-                        (last?.let { " (%.1f Mo/s)".format(it.megabytesPerSecond) } ?: ""),
-                    "Refusées par l'appareil : ${result.failed}".takeIf { result.failed > 0 },
-                    "Coupures rattrapées : ${result.reconnections}".takeIf { result.reconnections > 0 },
-                    "$cameraName s'était éteint tout seul : $asleep fois".takeIf { asleep > 0 },
-                    "Connexion perdue. Reconnecte-toi : l'import reprendra avec les photos restantes."
-                        .takeIf { result.lost },
-                    wifi.describeLink(),
-                )
-                // Stay at work until the camera has been dealt with.
-                val closing = powerOff && done == photos.size || result.lost || !screenOpen
-                _state.update { it.copy(progress = null, working = closing, message = lines.joinToString("\n")) }
-            }
-            val complete = done == photos.size
-            if (powerOff && !complete) {
-                _state.update { it.copy(message = "${it.message}\n$cameraName n'a pas été éteint.") }
-            }
-            if (powerOff && complete) {
-                disconnect(_state.value.message, powerOff = true)
-            } else if (result.lost || !screenOpen) {
-                disconnect(_state.value.message)
-            }
+                    }
+                },
+            )
+            // Oldest first, so that the gallery keeps the shooting order.
+            result = runner.run(photos.asReversed())
+            ended = true
+        } finally {
+            wifi.setFullSpeed(false)
+            val last = _state.value.progress
+            val lines = listOfNotNull(
+                result.error,
+                "$done sur ${photos.size} importées" +
+                    (last?.let { " (%.1f Mo/s)".format(it.megabytesPerSecond) } ?: ""),
+                "Refusées par l'appareil : ${result.failed}".takeIf { result.failed > 0 },
+                "Coupures rattrapées : ${result.reconnections}".takeIf { result.reconnections > 0 },
+                "$cameraName s'était éteint tout seul : $asleep fois".takeIf { asleep > 0 },
+                "Connexion perdue. Reconnecte-toi : l'import reprendra avec les photos restantes."
+                    .takeIf { result.lost },
+                wifi.describeLink(),
+            )
+            // Stay at work until the camera has been dealt with.
+            val closing = ended && powerOff && (evenIfIncomplete || done == photos.size) || result.lost || !screenOpen
+            _state.update { it.copy(progress = null, working = closing, message = lines.joinToString("\n")) }
+        }
+        val turnOff = powerOff && !result.lost && (evenIfIncomplete || done == photos.size)
+        if (powerOff && !turnOff) {
+            _state.update { it.copy(message = "${it.message}\n$cameraName n'a pas été éteint.") }
+        }
+        if (turnOff) {
+            disconnect(_state.value.message, powerOff = true)
+        } else if (result.lost || !screenOpen) {
+            disconnect(_state.value.message)
         }
     }
 

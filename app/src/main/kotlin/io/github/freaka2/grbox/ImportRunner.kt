@@ -1,6 +1,7 @@
 package io.github.freaka2.grbox
 
 import io.github.freaka2.grbox.core.Photo
+import io.github.freaka2.grbox.core.PhotoKind
 import java.io.IOException
 
 /** The phone, not the camera, is the problem: trying again would not help. */
@@ -15,6 +16,10 @@ data class ImportResult(
     val lost: Boolean = false,
     val error: String? = null,
 )
+
+/** What the single-button import takes. */
+fun newPhotos(photos: List<Photo>, imported: Set<String>, jpegOnly: Boolean): List<Photo> =
+    photos.filter { it.path !in imported && (!jpegOnly || it.kind == PhotoKind.JPEG) }
 
 /** Imports photos one by one, and picks up where it stopped when the connection drops. */
 class ImportRunner(

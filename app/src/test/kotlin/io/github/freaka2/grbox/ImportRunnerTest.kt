@@ -44,6 +44,13 @@ class ImportRunnerTest {
         assertEquals(ImportResult(done = 49, failed = 1, reconnections = 0), result)
     }
 
+    @Test fun `picks the new photos, JPEG only if asked`() {
+        val (old, jpeg, raw, video) = listOf("R1.JPG", "R2.JPG", "R2.DNG", "R3.MOV").map { Photo("100RICOH", it) }
+        val all = listOf(old, jpeg, raw, video)
+        assertEquals(listOf(jpeg), newPhotos(all, setOf(old.path), jpegOnly = true))
+        assertEquals(listOf(jpeg, raw, video), newPhotos(all, setOf(old.path), jpegOnly = false))
+    }
+
     @Test fun `stops when the phone is full`() {
         val result = run { if (it == photos[3]) throw StorageException(IOException("ENOSPC")) }
         assertEquals(3, result.done)

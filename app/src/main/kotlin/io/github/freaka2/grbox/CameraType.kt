@@ -16,6 +16,11 @@ class CameraSettings(context: Context) {
         get() = CameraType.entries.firstOrNull { it.name == preferences.getString("type", null) } ?: CameraType.GR
         set(value) = preferences.edit { putString("type", value.name) }
 
+    /** For the button that imports everything new. */
+    var jpegOnly: Boolean
+        get() = preferences.getBoolean("jpeg-only", false)
+        set(value) = preferences.edit { putBoolean("jpeg-only", value) }
+
     fun network(type: CameraType): WifiCredentials? {
         val ssid = preferences.getString("ssid-${type.name}", null) ?: return null
         val passphrase = preferences.getString("passphrase-${type.name}", null) ?: return null

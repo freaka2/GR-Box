@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -121,20 +123,33 @@ class RecipesScreenTest {
         compose.setContent {
             GrBoxTheme {
                 ConnectScreen(
-                    UiState(), CameraType.KF, CameraSettings(app).network(CameraType.KF), {}, false, {}, {},
+                    UiState(), CameraType.KF, CameraSettings(app).network(CameraType.KF), {}, false, {}, false, {}, {}, {},
                     { ssid, passphrase -> used = WifiCredentials(ssid, passphrase) }, {},
                 )
             }
         }
-        compose.onNodeWithText("Connecter mon GR").assertDoesNotExist()
+        compose.onNodeWithText("Connecter mon GR et choisir").assertDoesNotExist()
         screenshot("9-kf")
         compose.onNodeWithText("Se connecter en Wi-Fi").performScrollTo().performClick()
         assertEquals(network, used)
     }
 
     @Test fun `connection screen`() {
-        compose.setContent { GrBoxTheme { ConnectScreen(UiState(), CameraType.GR, null, {}, false, {}, {}, { _, _ -> }, {}) } }
-        compose.onNodeWithText("Connecter mon GR").assertIsDisplayed()
+        var jpegOnly by mutableStateOf(false)
+        var imports = 0
+        compose.setContent {
+            GrBoxTheme {
+                ConnectScreen(
+                    UiState(), CameraType.GR, null, {}, false, {}, jpegOnly, { jpegOnly = it }, { imports++ }, {},
+                    { _, _ -> }, {},
+                )
+            }
+        }
+        compose.onNodeWithText("Connecter mon GR et choisir").assertIsDisplayed()
+        compose.onNodeWithText("Importer les nouvelles et éteindre").assertIsDisplayed()
+        compose.onNodeWithText("JPEG seulement").performClick()
+        compose.onNodeWithText("Importer les nouveaux JPEG et éteindre").performClick()
+        assertEquals(1, imports)
         screenshot("8-connexion")
     }
 }

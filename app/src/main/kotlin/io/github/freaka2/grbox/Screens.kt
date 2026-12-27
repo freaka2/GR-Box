@@ -67,6 +67,9 @@ fun ConnectScreen(
     onType: (CameraType) -> Unit,
     screenOff: Boolean,
     onScreenOff: (Boolean) -> Unit,
+    jpegOnly: Boolean,
+    onJpegOnly: (Boolean) -> Unit,
+    onImportNew: () -> Unit,
     onBluetooth: () -> Unit,
     onManual: (String, String) -> Unit,
     onCancel: () -> Unit,
@@ -97,14 +100,14 @@ fun ConnectScreen(
             }
             if (type.hasBluetooth) {
                 Text("Active le Bluetooth de l'appareil photo, puis connecte-toi. Il peut rester éteint si son Bluetooth est réglé sur « toujours ».")
-                Button(onClick = onBluetooth, modifier = Modifier.fillMaxWidth()) { Text("Connecter mon GR") }
-                Row(
-                    Modifier.fillMaxWidth().toggleable(screenOff, role = Role.Switch, onValueChange = onScreenOff),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Garder l'écran du GR éteint (expérimental)", Modifier.weight(1f))
-                    Switch(screenOff, onCheckedChange = null)
+                Button(onClick = onImportNew, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (jpegOnly) "Importer les nouveaux JPEG et éteindre" else "Importer les nouvelles et éteindre")
                 }
+                SwitchRow("JPEG seulement", jpegOnly, onJpegOnly)
+                OutlinedButton(onClick = onBluetooth, modifier = Modifier.fillMaxWidth()) {
+                    Text("Connecter mon GR et choisir")
+                }
+                SwitchRow("Garder l'écran du GR éteint (expérimental)", screenOff, onScreenOff)
                 Text(
                     "Connexion manuelle",
                     style = MaterialTheme.typography.titleMedium,
@@ -136,6 +139,17 @@ fun ConnectScreen(
                 enabled = ssid.isNotBlank() && passphrase.isNotBlank(),
             ) { Text("Se connecter en Wi-Fi") }
         }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked, onCheckedChange = null)
     }
 }
 

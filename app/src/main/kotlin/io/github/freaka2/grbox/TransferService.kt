@@ -44,16 +44,18 @@ class TransferService : Service() {
         wakeLock.acquire(MAX_DURATION_MS)
         watcher?.cancel()
         watcher = scope.launch {
-            var shown: Pair<Int?, Boolean?>? = null
+            var shown: Pair<Int?, Any?>? = null
+            var imported = false
             session.state.takeWhile { it.working }.collect { state ->
                 // Android drops notifications that are updated too often.
-                val news = state.progress?.done to state.progress?.reconnecting
+                val news = state.progress?.done to (state.progress?.reconnecting ?: state.step)
+                imported = imported || state.progress != null
                 if (news != shown) manager.notify(PROGRESS_ID, progress(state))
                 shown = news
             }
             val text = session.state.value.message
             ServiceCompat.stopForeground(this@TransferService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            if (text != null) manager.notify(RESULT_ID, result(text))
+            if (text != null) manager.notify(RESULT_ID, result(text, imported))
             stopSelf()
         }
         return START_NOT_STICKY
@@ -67,18 +69,24 @@ class TransferService : Service() {
     private fun progress(state: UiState): Notification {
         val progress = state.progress
         return notification()
-            .setContentTitle(if (progress != null) "Import des photos" else "Extinction de l'appareil…")
+            .setContentTitle(
+                when {
+                    progress != null -> "Import des photos"
+                    state.step != null -> "Connexion à l'appareil"
+                    else -> "Extinction de l'appareil…"
+                },
+            )
             .setContentText(
-                progress?.let { "${it.done} sur ${it.total}" + if (it.reconnecting) " · $RECONNECTING" else "" },
+                progress?.let { "${it.done} sur ${it.total}" + if (it.reconnecting) " · $RECONNECTING" else "" } ?: state.step,
             )
             .setProgress(progress?.total ?: 0, progress?.done ?: 0, progress == null)
             .setOngoing(true)
             .build()
     }
 
-    private fun result(text: String): Notification =
+    private fun result(text: String, imported: Boolean): Notification =
         notification()
-            .setContentTitle("Import terminé")
+            .setContentTitle(if (imported) "Import terminé" else "Rien n'a été importé")
             .setContentText(text.replace('\n', ' '))
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
