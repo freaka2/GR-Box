@@ -44,12 +44,12 @@ class TransferService : Service() {
         wakeLock.acquire(MAX_DURATION_MS)
         watcher?.cancel()
         watcher = scope.launch {
-            var shown: Int? = null
+            var shown: Pair<Int?, Boolean?>? = null
             session.state.takeWhile { it.working }.collect { state ->
                 // Android drops notifications that are updated too often.
-                val done = state.progress?.done
-                if (done != shown) manager.notify(PROGRESS_ID, progress(state))
-                shown = done
+                val news = state.progress?.done to state.progress?.reconnecting
+                if (news != shown) manager.notify(PROGRESS_ID, progress(state))
+                shown = news
             }
             val text = session.state.value.message
             ServiceCompat.stopForeground(this@TransferService, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -68,7 +68,9 @@ class TransferService : Service() {
         val progress = state.progress
         return notification()
             .setContentTitle(if (progress != null) "Import des photos du GR" else "Extinction du GR…")
-            .setContentText(progress?.let { "${it.done} sur ${it.total}" })
+            .setContentText(
+                progress?.let { "${it.done} sur ${it.total}" + if (it.reconnecting) " · $RECONNECTING" else "" },
+            )
             .setProgress(progress?.total ?: 0, progress?.done ?: 0, progress == null)
             .setOngoing(true)
             .build()

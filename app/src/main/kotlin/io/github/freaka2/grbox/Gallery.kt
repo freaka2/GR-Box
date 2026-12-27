@@ -37,15 +37,30 @@ class Gallery(context: Context) {
             put(MediaStore.MediaColumns.RELATIVE_PATH, "$root/${photo.folder}/")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val uri = resolver.insert(collection, values) ?: throw IOException("Stockage du téléphone indisponible")
+        val uri = resolver.insert(collection, values) ?: throw StorageException(IOException("MediaStore"))
         try {
-            val out = resolver.openOutputStream(uri) ?: throw IOException("Stockage du téléphone indisponible")
-            out.use(write)
+            val out = resolver.openOutputStream(uri) ?: throw StorageException(IOException("MediaStore"))
+            StorageStream(out).use(write)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         } catch (e: Throwable) {
             resolver.delete(uri, null, null)
             throw e
         }
+    }
+
+    /** Tells writing errors apart from the camera's reading errors. */
+    private class StorageStream(private val out: OutputStream) : OutputStream() {
+        override fun write(b: Int) = guard { out.write(b) }
+        override fun write(b: ByteArray, off: Int, len: Int) = guard { out.write(b, off, len) }
+        override fun flush() = guard { out.flush() }
+        override fun close() = guard { out.close() }
+
+        private inline fun guard(block: () -> Unit) =
+            try {
+                block()
+            } catch (e: IOException) {
+                throw StorageException(e)
+            }
     }
 
     private companion object {

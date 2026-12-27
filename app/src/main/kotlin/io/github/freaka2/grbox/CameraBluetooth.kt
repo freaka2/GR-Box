@@ -48,6 +48,11 @@ class CameraBluetooth(private val context: Context) {
     @Volatile private var connected = false
     private var wokeCamera = false
     private var tryScreenOff = false
+    private var device: BluetoothDevice? = null
+
+    /** The camera had turned itself off by the time of the last [restartWifi]. */
+    var wasAsleep = false
+        private set
 
     /** How the last attempt to leave the screen off went, or null if there was none. */
     var screenOffResult: String? = null
@@ -135,6 +140,21 @@ class CameraBluetooth(private val context: Context) {
             "Aucun appareil trouvé. Vérifie que son Bluetooth est activé et ferme Image Sync ou GR WORLD.",
         ) { scan().first() }
 
+        this.device = device
+        return openWithRetries(device, onStep)
+    }
+
+    /**
+     * Same as [startWifi] with the camera already found. Android does not allow
+     * scanning for it while the phone is locked.
+     */
+    suspend fun restartWifi(onStep: (String) -> Unit): WifiCredentials {
+        close()
+        wasAsleep = false
+        return openWithRetries(device ?: throw IOException("Appareil inconnu"), onStep)
+    }
+
+    private suspend fun openWithRetries(device: BluetoothDevice, onStep: (String) -> Unit): WifiCredentials {
         // A camera that is waking up drops its first link: connect again.
         repeat(MAX_ATTEMPTS - 1) { attempt ->
             try {
@@ -162,6 +182,7 @@ class CameraBluetooth(private val context: Context) {
         perform(15_000) { gatt?.discoverServices() == true }
 
         val mode = read(GrBluetooth.CAMERA_SERVICE, GrBluetooth.OPERATION_MODE).firstOrNull()
+        if (mode == GrBluetooth.MODE_BLUETOOTH_ONLY) wasAsleep = true
         if (mode == GrBluetooth.MODE_BLUETOOTH_ONLY && !startWifiScreenOff(onStep)) {
             onStep("Réveil de l'appareil…")
             wokeCamera = true

@@ -161,7 +161,8 @@ fun PhotosScreen(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "%d/%d · %.0f Mo · %.1f Mo/s".format(
+                    if (progress.reconnecting) "${progress.done}/${progress.total} · $RECONNECTING"
+                    else "%d/%d · %.0f Mo · %.1f Mo/s".format(
                         progress.done, progress.total, progress.bytes / 1_000_000.0, progress.megabytesPerSecond,
                     ),
                     Modifier.weight(1f),
@@ -227,5 +228,7 @@ private fun PhotoCell(
         )
     }
 }
+
+const val RECONNECTING = "Reconnexion au GR… Accepte la connexion si Android le demande."
 
 private val KIND_LABELS = mapOf(PhotoKind.JPEG to "JPEG", PhotoKind.RAW to "RAW", PhotoKind.VIDEO to "Vidéo")

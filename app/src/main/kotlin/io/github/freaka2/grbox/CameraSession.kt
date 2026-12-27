@@ -3,6 +3,7 @@ package io.github.freaka2.grbox
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Network
 import android.os.SystemClock
 import android.util.LruCache
 import io.github.freaka2.grbox.core.CameraClient
@@ -26,7 +27,13 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
-data class ImportProgress(val done: Int, val total: Int, val bytes: Long, val megabytesPerSecond: Double)
+data class ImportProgress(
+    val done: Int,
+    val total: Int,
+    val bytes: Long,
+    val megabytesPerSecond: Double,
+    val reconnecting: Boolean = false,
+)
 
 data class UiState(
     /** What the app is waiting for, or null when idle. */
@@ -54,7 +61,8 @@ class CameraSession(private val application: Application) {
     private val wifi = CameraWifi(application) {
         scope.launch {
             // Expected when we are the ones disconnecting.
-            if (client != null) disconnect("Connexion à l'appareil perdue")
+            // An import reconnects by itself.
+            if (client != null && !_state.value.working) disconnect("Connexion à l'appareil perdue")
         }
     }
     private val gallery = Gallery(application)
@@ -63,6 +71,9 @@ class CameraSession(private val application: Application) {
     private var client: CameraClient? = null
     private var job: Job? = null
     private var disconnecting = false
+
+    /** Null when the camera gives its network over Bluetooth. */
+    private var manualCredentials: WifiCredentials? = null
     private var screenOpen = false
 
     fun onScreenOpened() {
@@ -76,10 +87,13 @@ class CameraSession(private val application: Application) {
     }
 
     fun connectWithBluetooth(screenOff: Boolean) =
-        connect { bluetooth.startWifi(screenOff, ::showStep) }
+        connect {
+            manualCredentials = null
+            bluetooth.startWifi(screenOff, ::showStep)
+        }
 
     fun connectManually(ssid: String, passphrase: String) =
-        connect { WifiCredentials(ssid.trim(), passphrase.trim()) }
+        connect { WifiCredentials(ssid.trim(), passphrase.trim()).also { manualCredentials = it } }
 
     private fun connect(credentials: suspend () -> WifiCredentials) {
         if (disconnecting || job?.isActive == true) return
@@ -97,7 +111,7 @@ class CameraSession(private val application: Application) {
                     delay(2_000)
                     wifi.connect(target)
                 }
-                val camera = CameraClient { network.openConnection(it) as HttpURLConnection }
+                val camera = openClient(network)
                 showStep("Lecture de la liste des photos…")
                 val loaded = withContext(Dispatchers.IO) {
                     UiState(
@@ -121,8 +135,7 @@ class CameraSession(private val application: Application) {
 
     /** With [powerOff], turns the camera off once every photo has been imported. */
     fun import(photos: List<Photo>, powerOff: Boolean) {
-        val camera = client ?: return
-        if (photos.isEmpty() || disconnecting || job?.isActive == true) return
+        if (client == null || photos.isEmpty() || disconnecting || job?.isActive == true) return
         job = scope.launch {
             _state.update { it.copy(message = null, working = true) }
             val start = SystemClock.elapsedRealtime()
@@ -137,41 +150,58 @@ class CameraSession(private val application: Application) {
             }
             publish(0)
             TransferService.start(application)
-            var error: String? = null
             wifi.setFullSpeed(true)
+            var result = ImportResult(0, 0, 0)
+            var asleep = 0
             try {
-                // Oldest first, so that the gallery keeps the shooting order.
-                for (photo in photos.asReversed()) {
-                    withContext(Dispatchers.IO) {
-                        var lastUpdate = 0L
-                        gallery.save(photo) { out ->
-                            bytes += camera.download(photo, out) { current ->
-                                ensureActive()
-                                val now = SystemClock.elapsedRealtime()
-                                if (now - lastUpdate > 250) {
-                                    lastUpdate = now
-                                    publish(current)
+                val runner = ImportRunner(
+                    fetch = { photo ->
+                        val current = client ?: throw IOException("Déconnecté")
+                        withContext(Dispatchers.IO) {
+                            var lastUpdate = 0L
+                            gallery.save(photo) { out ->
+                                bytes += current.download(photo, out) { received ->
+                                    ensureActive()
+                                    val now = SystemClock.elapsedRealtime()
+                                    if (now - lastUpdate > 250) {
+                                        lastUpdate = now
+                                        publish(received)
+                                    }
                                 }
                             }
                         }
-                    }
-                    done++
-                    _state.update { it.copy(imported = it.imported + photo.path) }
-                    publish(0)
-                }
-            } catch (e: IOException) {
-                error = e.message ?: "Transfert interrompu"
+                        done++
+                        _state.update { it.copy(imported = it.imported + photo.path) }
+                        publish(0)
+                    },
+                    isReachable = ::isReachable,
+                    reconnect = {
+                        _state.update { it.copy(progress = it.progress?.copy(reconnecting = true)) }
+                        reconnect().also {
+                            if (bluetooth.wasAsleep) asleep++
+                            publish(0)
+                        }
+                    },
+                )
+                // Oldest first, so that the gallery keeps the shooting order.
+                result = runner.run(photos.asReversed())
             } finally {
                 wifi.setFullSpeed(false)
                 val last = _state.value.progress
-                val link = wifi.describeLink()
+                val lines = listOfNotNull(
+                    result.error,
+                    "$done sur ${photos.size} importées" +
+                        (last?.let { " (%.1f Mo/s)".format(it.megabytesPerSecond) } ?: ""),
+                    "Refusées par le GR : ${result.failed}".takeIf { result.failed > 0 },
+                    "Coupures rattrapées : ${result.reconnections}".takeIf { result.reconnections > 0 },
+                    "Le GR s'était éteint tout seul : $asleep fois".takeIf { asleep > 0 },
+                    "Connexion perdue. Reconnecte-toi : l'import reprendra avec les photos restantes."
+                        .takeIf { result.lost },
+                    wifi.describeLink(),
+                )
                 // Stay at work until the camera has been dealt with.
-                val notDone = powerOff && done == photos.size || !screenOpen
-                _state.update { state ->
-                    val summary = "$done sur ${photos.size} importées" +
-                        (last?.let { " (%.1f Mo/s)".format(it.megabytesPerSecond) } ?: "")
-                    state.copy(progress = null, working = notDone, message = listOfNotNull(error, summary, link).joinToString("\n"))
-                }
+                val closing = powerOff && done == photos.size || result.lost || !screenOpen
+                _state.update { it.copy(progress = null, working = closing, message = lines.joinToString("\n")) }
             }
             val complete = done == photos.size
             if (powerOff && !complete) {
@@ -179,14 +209,43 @@ class CameraSession(private val application: Application) {
             }
             if (powerOff && complete) {
                 disconnect(_state.value.message, powerOff = true)
-            } else if (!screenOpen) {
+            } else if (result.lost || !screenOpen) {
                 disconnect(_state.value.message)
             }
         }
     }
 
+    private suspend fun isReachable(): Boolean {
+        val camera = client ?: return false
+        return try {
+            withContext(Dispatchers.IO) { camera.props() }
+            true
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    /** Brings the connection back during an import, waking the camera up if it has turned itself off. */
+    private suspend fun reconnect(): Boolean {
+        val credentials = manualCredentials
+        for (pause in listOf(1_000L, 5_000L, 15_000L)) {
+            delay(pause)
+            try {
+                val target = credentials ?: bluetooth.restartWifi {}
+                client = openClient(wifi.connect(target))
+                if (isReachable()) return true
+            } catch (_: IOException) {
+                // Try again after a longer pause.
+            }
+        }
+        return false
+    }
+
+    private fun openClient(network: Network) = CameraClient { network.openConnection(it) as HttpURLConnection }
+
     fun cancelImport() {
-        if (_state.value.progress != null) job?.cancel()
+        val progress = _state.value.progress ?: return
+        if (progress.reconnecting) disconnect("Import arrêté : ${progress.done} sur ${progress.total}") else job?.cancel()
     }
 
     suspend fun thumbnail(photo: Photo): Bitmap? {
