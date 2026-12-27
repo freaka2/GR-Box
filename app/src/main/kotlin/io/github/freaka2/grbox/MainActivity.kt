@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -36,7 +37,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(bars, bars)
         setContent {
             val state by session.state.collectAsStateWithLifecycle()
+            val type by session.type.collectAsStateWithLifecycle()
             val recipesState by recipes.state.collectAsStateWithLifecycle()
+            val notifications = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestMultiplePermissions(),
+            ) {}
             var screenOff by rememberSaveable { mutableStateOf(false) }
             val permissions = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestMultiplePermissions(),
@@ -62,15 +67,22 @@ class MainActivity : ComponentActivity() {
                                 if (state.camera == null) {
                                     ConnectScreen(
                                         state = state,
+                                        type = type,
+                                        savedNetwork = remember(type) { session.settings.network(type) },
+                                        onType = session::selectType,
                                         screenOff = screenOff,
                                         onScreenOff = { screenOff = it },
                                         onBluetooth = { permissions.launch(BLUETOOTH_PERMISSIONS + NOTIFICATIONS) },
-                                        onManual = session::connectManually,
+                                        onManual = { ssid, passphrase ->
+                                            notifications.launch(NOTIFICATIONS)
+                                            session.connectManually(ssid, passphrase)
+                                        },
                                         onCancel = { session.disconnect() },
                                     )
                                 } else {
                                     PhotosScreen(
                                         state = state,
+                                        type = type,
                                         thumbnail = session::thumbnail,
                                         onImport = session::import,
                                         onCancelImport = session::cancelImport,

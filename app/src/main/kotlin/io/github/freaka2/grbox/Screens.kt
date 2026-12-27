@@ -58,14 +58,18 @@ fun GrBoxTheme(content: @Composable () -> Unit) {
 @Composable
 fun ConnectScreen(
     state: UiState,
+    type: CameraType,
+    /** The network typed in last time for this camera. */
+    savedNetwork: WifiCredentials?,
+    onType: (CameraType) -> Unit,
     screenOff: Boolean,
     onScreenOff: (Boolean) -> Unit,
     onBluetooth: () -> Unit,
     onManual: (String, String) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var ssid by rememberSaveable { mutableStateOf("") }
-    var passphrase by rememberSaveable { mutableStateOf("") }
+    var ssid by rememberSaveable(type) { mutableStateOf(savedNetwork?.ssid.orEmpty()) }
+    var passphrase by rememberSaveable(type) { mutableStateOf(savedNetwork?.passphrase.orEmpty()) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -77,21 +81,39 @@ fun ConnectScreen(
             Text(state.step)
             OutlinedButton(onClick = onCancel) { Text("Annuler") }
         } else {
-            Text("Active le Bluetooth de l'appareil photo, puis connecte-toi. Il peut rester éteint si son Bluetooth est réglé sur « toujours ».")
-            Button(onClick = onBluetooth, modifier = Modifier.fillMaxWidth()) { Text("Connecter mon GR") }
-            Row(
-                Modifier.fillMaxWidth().toggleable(screenOff, role = Role.Switch, onValueChange = onScreenOff),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Garder l'écran du GR éteint (expérimental)", Modifier.weight(1f))
-                Switch(screenOff, onCheckedChange = null)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (entry in CameraType.entries) {
+                    FilterChip(type == entry, { onType(entry) }, { Text(entry.label) })
+                }
             }
-            Text(
-                "Connexion manuelle",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(top = 24.dp),
-            )
-            Text("Active le Wi-Fi depuis le menu de l'appareil et recopie le nom et le mot de passe du réseau.")
+            if (type.hasBluetooth) {
+                Text("Active le Bluetooth de l'appareil photo, puis connecte-toi. Il peut rester éteint si son Bluetooth est réglé sur « toujours ».")
+                Button(onClick = onBluetooth, modifier = Modifier.fillMaxWidth()) { Text("Connecter mon GR") }
+                Row(
+                    Modifier.fillMaxWidth().toggleable(screenOff, role = Role.Switch, onValueChange = onScreenOff),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Garder l'écran du GR éteint (expérimental)", Modifier.weight(1f))
+                    Switch(screenOff, onCheckedChange = null)
+                }
+                Text(
+                    "Connexion manuelle",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(top = 24.dp),
+                )
+                Text("Active le Wi-Fi depuis le menu de l'appareil et recopie le nom et le mot de passe du réseau.")
+            } else {
+                Text(
+                    "1. Allume le KF et appuie sur la touche lecture.\n" +
+                        "2. Affiche une seule photo et maintiens la touche Fx2 / Wi-Fi jusqu'au bip.\n" +
+                        "3. Connecte-toi, puis laisse le KF en lecture : le transfert devrait y être plus rapide.",
+                )
+                Text(
+                    "Le nom et le mot de passe du réseau sont dans le menu D3 › Wi-Fi › Communication Info. " +
+                        "GR-Box les retient après la première connexion.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             OutlinedTextField(
                 ssid, { ssid = it },
                 label = { Text("Nom du réseau (SSID)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -111,6 +133,7 @@ fun ConnectScreen(
 @Composable
 fun PhotosScreen(
     state: UiState,
+    type: CameraType,
     thumbnail: suspend (Photo) -> Bitmap?,
     onImport: (photos: List<Photo>, powerOff: Boolean) -> Unit,
     onCancelImport: () -> Unit,
@@ -194,7 +217,7 @@ fun PhotosScreen(
                 },
                 enabled = target.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            ) { Text("Importer et éteindre le GR") }
+            ) { Text("Importer et éteindre le ${type.shortName}") }
         }
     }
 }
@@ -229,6 +252,6 @@ private fun PhotoCell(
     }
 }
 
-const val RECONNECTING = "Reconnexion au GR… Accepte la connexion si Android le demande."
+const val RECONNECTING = "Reconnexion à l'appareil… Accepte la connexion si Android le demande."
 
 private val KIND_LABELS = mapOf(PhotoKind.JPEG to "JPEG", PhotoKind.RAW to "RAW", PhotoKind.VIDEO to "Vidéo")

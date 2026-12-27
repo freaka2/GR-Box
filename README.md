@@ -2,7 +2,8 @@
 
 Vibe coded App for GRIII/X
 
-Application Android (10 et plus) pour les Ricoh GR III et GR IIIx. Projet non officiel, sans lien avec Ricoh.
+Application Android (10 et plus) pour les Ricoh GR III et GR IIIx, et pour importer les photos d'un
+Pentax KF (en Wi-Fi seulement, pas encore testé). Projet non officiel, sans lien avec Ricoh.
 
 ## Fonctions
 
@@ -10,7 +11,7 @@ Application Android (10 et plus) pour les Ricoh GR III et GR IIIx. Projet non of
 
 1. Bluetooth : recherche du GR, appairage, réveil s'il est éteint, activation de son Wi-Fi.
 2. Wi-Fi : connexion au réseau du GR, le téléphone gardant ses données mobiles.
-3. Import des nouveaux JPEG, DNG et MOV dans `Pictures/GR-Box` et `Movies/GR-Box`, y compris téléphone
+3. Import des nouveaux JPEG, RAW (DNG, PEF) et MOV dans `Pictures/GR-Box` et `Movies/GR-Box`, y compris téléphone
    verrouillé, avec extinction du GR à la fin si on le demande. Après une coupure, l'import
    se reconnecte et reprend à la photo interrompue.
 

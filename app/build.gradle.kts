@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.freaka2.grbox"
         minSdk = 29 // WifiNetworkSpecifier
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.5"
+        versionCode = 6
+        versionName = "0.6"
     }
     buildFeatures { compose = true }
     testOptions { unitTests.isIncludeAndroidResources = true }

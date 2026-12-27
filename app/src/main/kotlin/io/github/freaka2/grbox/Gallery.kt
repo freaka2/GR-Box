@@ -29,11 +29,10 @@ class Gallery(context: Context) {
 
     /** The file only shows up in the gallery once [write] has succeeded. */
     fun save(photo: Photo, write: (OutputStream) -> Unit) {
-        val kind = requireNotNull(photo.kind)
-        val (collection, root) = if (kind == PhotoKind.VIDEO) VIDEOS else IMAGES
+        val (collection, root) = if (photo.kind == PhotoKind.VIDEO) VIDEOS else IMAGES
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, photo.file)
-            put(MediaStore.MediaColumns.MIME_TYPE, kind.mimeType)
+            put(MediaStore.MediaColumns.MIME_TYPE, requireNotNull(photo.mimeType))
             put(MediaStore.MediaColumns.RELATIVE_PATH, "$root/${photo.folder}/")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }

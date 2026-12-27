@@ -106,15 +106,34 @@ class RecipesScreenTest {
             imported = setOf("100RICOH/R0000001.DNG"),
         )
         compose.setContent {
-            GrBoxTheme { PhotosScreen(state, { null }, { _, powerOff -> asked = powerOff }, {}, {}) }
+            GrBoxTheme { PhotosScreen(state, CameraType.GR, { null }, { _, powerOff -> asked = powerOff }, {}, {}) }
         }
         screenshot("7-photos")
         compose.onNodeWithText("Importer et éteindre le GR").performClick()
         assertEquals(true, asked)
     }
 
+    @Test fun `reconnects to a KF with the saved network`() {
+        val network = WifiCredentials("PENTAX_123456", "secret12")
+        CameraSettings(app).remember(CameraType.KF, network)
+        assertEquals(null, CameraSettings(app).network(CameraType.GR))
+        var used: WifiCredentials? = null
+        compose.setContent {
+            GrBoxTheme {
+                ConnectScreen(
+                    UiState(), CameraType.KF, CameraSettings(app).network(CameraType.KF), {}, false, {}, {},
+                    { ssid, passphrase -> used = WifiCredentials(ssid, passphrase) }, {},
+                )
+            }
+        }
+        compose.onNodeWithText("Connecter mon GR").assertDoesNotExist()
+        screenshot("9-kf")
+        compose.onNodeWithText("Se connecter en Wi-Fi").performScrollTo().performClick()
+        assertEquals(network, used)
+    }
+
     @Test fun `connection screen`() {
-        compose.setContent { GrBoxTheme { ConnectScreen(UiState(), false, {}, {}, { _, _ -> }, {}) } }
+        compose.setContent { GrBoxTheme { ConnectScreen(UiState(), CameraType.GR, null, {}, false, {}, {}, { _, _ -> }, {}) } }
         compose.onNodeWithText("Connecter mon GR").assertIsDisplayed()
         screenshot("8-connexion")
     }

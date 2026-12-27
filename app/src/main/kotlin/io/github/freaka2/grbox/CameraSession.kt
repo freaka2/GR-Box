@@ -57,6 +57,11 @@ class CameraSession(private val application: Application) {
     private val _state = MutableStateFlow(UiState())
     val state = _state.asStateFlow()
 
+    val settings = CameraSettings(application)
+    private val _type = MutableStateFlow(settings.type)
+    val type = _type.asStateFlow()
+    private val cameraName get() = "Le ${_type.value.shortName}"
+
     private val bluetooth = CameraBluetooth(application)
     private val wifi = CameraWifi(application) {
         scope.launch {
@@ -84,6 +89,13 @@ class CameraSession(private val application: Application) {
     fun onScreenClosed() {
         screenOpen = false
         if (!_state.value.working && client != null) disconnect()
+    }
+
+    fun selectType(type: CameraType) {
+        if (job?.isActive == true || disconnecting) return
+        settings.type = type
+        _type.value = type
+        _state.update { it.copy(message = null) }
     }
 
     fun connectWithBluetooth(screenOff: Boolean) =
@@ -118,17 +130,18 @@ class CameraSession(private val application: Application) {
                         camera = camera.props(),
                         photos = camera.photos().asReversed(),
                         imported = gallery.importedPaths(),
-                        message = bluetooth.screenOffResult,
+                        message = bluetooth.screenOffResult.takeIf { manualCredentials == null },
                     )
                 }
                 client = camera
+                manualCredentials?.let { settings.remember(_type.value, it) }
                 _state.value = loaded
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 release()
                 val reason = e.message ?: "Connexion impossible"
-                _state.value = UiState(message = listOfNotNull(reason, bluetooth.screenOffResult).joinToString("\n"))
+                _state.value = UiState(message = listOfNotNull(reason, bluetooth.screenOffResult.takeIf { manualCredentials == null }).joinToString("\n"))
             }
         }
     }
@@ -192,9 +205,9 @@ class CameraSession(private val application: Application) {
                     result.error,
                     "$done sur ${photos.size} importées" +
                         (last?.let { " (%.1f Mo/s)".format(it.megabytesPerSecond) } ?: ""),
-                    "Refusées par le GR : ${result.failed}".takeIf { result.failed > 0 },
+                    "Refusées par l'appareil : ${result.failed}".takeIf { result.failed > 0 },
                     "Coupures rattrapées : ${result.reconnections}".takeIf { result.reconnections > 0 },
-                    "Le GR s'était éteint tout seul : $asleep fois".takeIf { asleep > 0 },
+                    "$cameraName s'était éteint tout seul : $asleep fois".takeIf { asleep > 0 },
                     "Connexion perdue. Reconnecte-toi : l'import reprendra avec les photos restantes."
                         .takeIf { result.lost },
                     wifi.describeLink(),
@@ -205,7 +218,7 @@ class CameraSession(private val application: Application) {
             }
             val complete = done == photos.size
             if (powerOff && !complete) {
-                _state.update { it.copy(message = "${it.message}\nLe GR n'a pas été éteint.") }
+                _state.update { it.copy(message = "${it.message}\n$cameraName n'a pas été éteint.") }
             }
             if (powerOff && complete) {
                 disconnect(_state.value.message, powerOff = true)
@@ -280,7 +293,7 @@ class CameraSession(private val application: Application) {
             try {
                 if (powerOff) {
                     val off = powerOff(camera)
-                    val result = if (off) "GR éteint." else "Le GR n'a pas confirmé son extinction : vérifie-le."
+                    val result = if (off) "$cameraName est éteint." else "$cameraName n'a pas confirmé son extinction : vérifie-le."
                     _state.update { it.copy(message = listOfNotNull(message, result).joinToString("\n")) }
                 } else {
                     bluetooth.stopWifi()

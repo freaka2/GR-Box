@@ -67,7 +67,7 @@ class TransferService : Service() {
     private fun progress(state: UiState): Notification {
         val progress = state.progress
         return notification()
-            .setContentTitle(if (progress != null) "Import des photos du GR" else "Extinction du GR…")
+            .setContentTitle(if (progress != null) "Import des photos" else "Extinction de l'appareil…")
             .setContentText(
                 progress?.let { "${it.done} sur ${it.total}" + if (it.reconnecting) " · $RECONNECTING" else "" },
             )

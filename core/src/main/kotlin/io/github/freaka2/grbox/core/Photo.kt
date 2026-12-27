@@ -1,21 +1,21 @@
 package io.github.freaka2.grbox.core
 
-enum class PhotoKind(val mimeType: String) {
-    JPEG("image/jpeg"),
-    RAW("image/x-adobe-dng"),
-    VIDEO("video/quicktime"),
-}
+enum class PhotoKind { JPEG, RAW, VIDEO }
 
 /** A file on the camera, such as `100RICOH/R0000001.JPG`. */
 data class Photo(val folder: String, val file: String) {
     val path: String get() = "$folder/$file"
 
     /** Null for file types the app does not import. */
-    val kind: PhotoKind?
+    val kind: PhotoKind? get() = format?.first
+    val mimeType: String? get() = format?.second
+
+    private val format: Pair<PhotoKind, String>?
         get() = when (file.substringAfterLast('.', "").uppercase()) {
-            "JPG", "JPEG" -> PhotoKind.JPEG
-            "DNG" -> PhotoKind.RAW
-            "MOV" -> PhotoKind.VIDEO
+            "JPG", "JPEG" -> PhotoKind.JPEG to "image/jpeg"
+            "DNG" -> PhotoKind.RAW to "image/x-adobe-dng"
+            "PEF" -> PhotoKind.RAW to "image/x-pentax-pef" // Pentax only, and the default there.
+            "MOV" -> PhotoKind.VIDEO to "video/quicktime"
             else -> null
         }
 

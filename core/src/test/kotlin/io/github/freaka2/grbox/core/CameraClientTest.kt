@@ -42,12 +42,12 @@ class CameraClientTest {
         reply(
             "/v1/photos",
             """{"errCode":200,"errMsg":"OK","dirs":[
-                {"name":"100RICOH","files":["R0000001.JPG","R0000001.DNG","R0000002.MOV","NOTES.TXT","../x.JPG"]},
+                {"name":"100RICOH","files":["R0000001.JPG","IMGP0001.PEF","R0000002.MOV","NOTES.TXT","../x.JPG"]},
                 {"name":"..","files":["R0000003.JPG"]},
                 {"name":"101_1227","files":[]}]}""",
         )
         assertEquals(
-            listOf("100RICOH/R0000001.JPG", "100RICOH/R0000001.DNG", "100RICOH/R0000002.MOV"),
+            listOf("100RICOH/R0000001.JPG", "100RICOH/IMGP0001.PEF", "100RICOH/R0000002.MOV"),
             client.photos().map { it.path },
         )
         assertEquals(listOf(PhotoKind.JPEG, PhotoKind.RAW, PhotoKind.VIDEO), client.photos().map { it.kind })
