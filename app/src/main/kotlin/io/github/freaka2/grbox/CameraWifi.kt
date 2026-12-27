@@ -5,7 +5,10 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
+import android.os.Build
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 
@@ -13,6 +16,12 @@ import kotlinx.coroutines.CompletableDeferred
 class CameraWifi(context: Context, private val onLost: () -> Unit) {
     private val manager = context.getSystemService(ConnectivityManager::class.java)
     private var callback: ConnectivityManager.NetworkCallback? = null
+    private var network: Network? = null
+
+    // Without it, Android lets the Wi-Fi chip doze between packets, which slows transfers down.
+    private val lock = context.getSystemService(WifiManager::class.java)
+        .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "GR-Box:import")
+        .apply { setReferenceCounted(false) }
 
     suspend fun connect(credentials: WifiCredentials): Network {
         disconnect()
@@ -45,12 +54,22 @@ class CameraWifi(context: Context, private val onLost: () -> Unit) {
         }
         callback = networkCallback
         manager.requestNetwork(request, networkCallback, TIMEOUT_MS)
-        return result.await()
+        return result.await().also { network = it }
+    }
+
+    fun setFullSpeed(enabled: Boolean) = if (enabled) lock.acquire() else lock.release()
+
+    /** Link quality, to tell a weak signal from a slow camera. Null before Android 12. */
+    fun describeLink(): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        val info = network?.let(manager::getNetworkCapabilities)?.transportInfo as? WifiInfo ?: return null
+        return "Liaison ${info.rxLinkSpeedMbps} Mbit/s, ${info.frequency} MHz, ${info.rssi} dBm"
     }
 
     fun disconnect() {
         callback?.let(manager::unregisterNetworkCallback)
         callback = null
+        network = null
     }
 
     private companion object {

@@ -6,9 +6,10 @@ Application Android (10 et plus) pour les Ricoh GR III et GR IIIx. Projet non of
 
 ## État
 
-Prototype du transfert de photos, **pas encore testé sur un appareil réel** :
+Prototype du transfert de photos. Il fonctionne sur un vrai GR allumé ; le réveil d'un GR éteint et les
+optimisations de débit de la version 0.2 restent à confirmer.
 
-1. Bluetooth : recherche du GR, appairage, activation de son Wi-Fi.
+1. Bluetooth : recherche du GR, appairage, réveil s'il est éteint, activation de son Wi-Fi.
 2. Wi-Fi : connexion au réseau du GR, le téléphone gardant ses données mobiles.
 3. Import des nouveaux JPEG, DNG et MOV dans `Pictures/GR-Box` et `Movies/GR-Box`.
 
@@ -33,3 +34,4 @@ Il faut un JDK 17 ou plus et le SDK Android 36.
 - [ricoh-gr-bluetooth-api](https://github.com/dm-zharov/ricoh-gr-bluetooth-api)
 - [ricoh-wireless-protocol](https://github.com/CursedHardware/ricoh-wireless-protocol)
 - [GRsync](https://github.com/clyang/GRsync)
+- [gr-sync](https://github.com/kaseyklimes/gr-sync) : réveil d'un appareil éteint

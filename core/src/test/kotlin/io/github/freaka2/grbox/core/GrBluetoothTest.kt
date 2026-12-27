@@ -10,11 +10,12 @@ class GrBluetoothTest {
         assertEquals("GR_123ABC", GrBluetooth.decodeString("GR_123ABC\u0000\u0000".toByteArray()))
     }
 
-    @Test fun `recognises cameras by manufacturer or name`() {
-        assertTrue(GrBluetooth.looksLikeCamera(true, null))
-        assertTrue(GrBluetooth.looksLikeCamera(false, "GR_123ABC"))
-        assertTrue(GrBluetooth.looksLikeCamera(false, "RICOH GR IIIx"))
-        assertFalse(GrBluetooth.looksLikeCamera(false, "Casque"))
-        assertFalse(GrBluetooth.looksLikeCamera(false, null))
+    @Test fun `recognises cameras by manufacturer, name or service`() {
+        assertTrue(GrBluetooth.looksLikeCamera(true, null, emptyList()))
+        assertTrue(GrBluetooth.looksLikeCamera(false, "GR_123ABC", emptyList()))
+        assertTrue(GrBluetooth.looksLikeCamera(false, "RICOH GR IIIx", emptyList()))
+        assertTrue(GrBluetooth.looksLikeCamera(false, null, listOf(GrBluetooth.BLUETOOTH_CONTROL_SERVICE)))
+        assertFalse(GrBluetooth.looksLikeCamera(false, "Casque", emptyList()))
+        assertFalse(GrBluetooth.looksLikeCamera(false, null, listOf(GrBluetooth.CAMERA_SERVICE)))
     }
 }

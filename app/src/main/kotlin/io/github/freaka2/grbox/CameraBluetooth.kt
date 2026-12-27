@@ -30,8 +30,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class WifiCredentials(val ssid: String, val passphrase: String)
+
+/** Retrying would only ask the user again. */
+private class PairingException(message: String) : IOException(message)
 
 /** One GATT session with the camera. The UI must hold the Bluetooth permissions before using it. */
 @SuppressLint("MissingPermission")
@@ -41,12 +45,16 @@ class CameraBluetooth(private val context: Context) {
     private val mutex = Mutex()
     @Volatile private var pending: CompletableDeferred<ByteArray>? = null
     private var gatt: BluetoothGatt? = null
+    @Volatile private var connected = false
+    private var wokeCamera = false
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                connected = true
                 pending?.complete(EMPTY)
             } else {
+                connected = false
                 pending?.completeExceptionally(IOException("Connexion Bluetooth perdue (code $status)"))
             }
         }
@@ -95,7 +103,8 @@ class CameraBluetooth(private val context: Context) {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val record = result.scanRecord
                 val ricoh = record?.getManufacturerSpecificData(GrBluetooth.COMPANY_ID) != null
-                if (GrBluetooth.looksLikeCamera(ricoh, record?.deviceName)) trySend(result.device)
+                val services = record?.serviceUuids.orEmpty().map { it.uuid }
+                if (GrBluetooth.looksLikeCamera(ricoh, record?.deviceName, services)) trySend(result.device)
             }
 
             override fun onScanFailed(errorCode: Int) {
@@ -107,43 +116,101 @@ class CameraBluetooth(private val context: Context) {
         awaitClose { if (adapter.isEnabled) scanner.stopScan(scanCallback) }
     }
 
-    /** Finds the camera, pairs if needed, turns its Wi-Fi on and returns the network to join. */
+    /** Finds the camera, pairs and wakes it if needed, turns its Wi-Fi on and returns the network to join. */
     suspend fun startWifi(onStep: (String) -> Unit): WifiCredentials {
+        wokeCamera = false
         onStep("Recherche de l'appareil…")
-        val device = step(20_000, "Aucun appareil trouvé. Vérifie que son Bluetooth est activé.") { scan().first() }
+        val device = step(
+            20_000,
+            "Aucun appareil trouvé. Vérifie que son Bluetooth est activé et ferme Image Sync ou GR WORLD.",
+        ) { scan().first() }
 
+        // A camera that is waking up drops its first link: connect again.
+        repeat(MAX_ATTEMPTS - 1) { attempt ->
+            try {
+                return openWifi(device, onStep)
+            } catch (e: PairingException) {
+                throw e
+            } catch (_: IOException) {
+                close()
+                delay(500L * (attempt + 1))
+            }
+        }
+        return openWifi(device, onStep)
+    }
+
+    private suspend fun openWifi(device: BluetoothDevice, onStep: (String) -> Unit): WifiCredentials {
         onStep("Connexion Bluetooth…")
         perform(15_000) {
             gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
             gatt != null
         }
-
-        onStep("Appairage : confirme le code si le téléphone le demande…")
-        bond(device)
+        if (device.bondState != BluetoothDevice.BOND_BONDED) {
+            onStep("Appairage : confirme le code si le téléphone le demande…")
+            bond(device)
+        }
         perform(15_000) { gatt?.discoverServices() == true }
 
+        val mode = read(GrBluetooth.CAMERA_SERVICE, GrBluetooth.OPERATION_MODE).firstOrNull()
+        if (mode == GrBluetooth.MODE_BLUETOOTH_ONLY) {
+            onStep("Réveil de l'appareil…")
+            wokeCamera = true
+            try {
+                writeNetworkType(GrBluetooth.NETWORK_ACCESS_POINT)
+            } catch (_: IOException) {
+                // Often refused while off. Asked again below, once awake.
+            }
+            write(GrBluetooth.CAMERA_SERVICE, GrBluetooth.OPERATION_MODE, GrBluetooth.MODE_PLAYBACK)
+            delay(4_000)
+        }
+
         onStep("Activation du Wi-Fi de l'appareil…")
-        write(GrBluetooth.WLAN_SERVICE, GrBluetooth.NETWORK_TYPE, GrBluetooth.NETWORK_ACCESS_POINT)
+        var refusal: IOException? = null
         repeat(10) {
-            val ssid = readString(GrBluetooth.SSID)
-            val passphrase = readString(GrBluetooth.PASSPHRASE)
-            val on = read(GrBluetooth.WLAN_SERVICE, GrBluetooth.NETWORK_TYPE).firstOrNull() ==
-                GrBluetooth.NETWORK_ACCESS_POINT
-            if (on && ssid.isNotEmpty() && passphrase.isNotEmpty()) return WifiCredentials(ssid, passphrase)
+            try {
+                if (readNetworkType() != GrBluetooth.NETWORK_ACCESS_POINT) {
+                    writeNetworkType(GrBluetooth.NETWORK_ACCESS_POINT)
+                }
+                val ssid = readString(GrBluetooth.SSID)
+                val passphrase = readString(GrBluetooth.PASSPHRASE)
+                if (readNetworkType() == GrBluetooth.NETWORK_ACCESS_POINT &&
+                    ssid.isNotEmpty() && passphrase.isNotEmpty()
+                ) {
+                    // Bluetooth and Wi-Fi share the 2.4 GHz band: leave it to the transfer.
+                    gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER)
+                    return WifiCredentials(ssid, passphrase)
+                }
+            } catch (e: IOException) {
+                if (!connected) throw e
+                refusal = e
+            }
             delay(500)
         }
-        throw IOException("L'appareil n'a pas activé son Wi-Fi")
+        throw IOException("L'appareil n'a pas activé son Wi-Fi", refusal)
     }
 
+    /** Turns the camera's Wi-Fi off, and the camera too if this session woke it up. */
     suspend fun stopWifi() {
-        if (gatt != null) write(GrBluetooth.WLAN_SERVICE, GrBluetooth.NETWORK_TYPE, GrBluetooth.NETWORK_OFF)
+        if (!connected) return
+        try {
+            writeNetworkType(GrBluetooth.NETWORK_OFF)
+        } finally {
+            if (wokeCamera) write(GrBluetooth.CAMERA_SERVICE, GrBluetooth.CAMERA_POWER, GrBluetooth.POWER_OFF)
+            wokeCamera = false
+        }
     }
 
     fun close() {
+        connected = false
         gatt?.disconnect()
         gatt?.close()
         gatt = null
     }
+
+    private suspend fun readNetworkType() = read(GrBluetooth.WLAN_SERVICE, GrBluetooth.NETWORK_TYPE).firstOrNull()
+
+    private suspend fun writeNetworkType(value: Byte) =
+        write(GrBluetooth.WLAN_SERVICE, GrBluetooth.NETWORK_TYPE, value)
 
     private suspend fun bond(device: BluetoothDevice) {
         if (device.bondState == BluetoothDevice.BOND_BONDED) return
@@ -163,10 +230,12 @@ class CameraBluetooth(private val context: Context) {
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         try {
             if (device.bondState == BluetoothDevice.BOND_NONE && !device.createBond()) {
-                throw IOException("Appairage impossible")
+                throw PairingException("Appairage impossible")
             }
             if (device.bondState == BluetoothDevice.BOND_BONDED) return
-            if (!step(60_000, "Appairage sans réponse") { result.await() }) throw IOException("Appairage refusé")
+            val paired = withTimeoutOrNull(60_000) { result.await() }
+                ?: throw PairingException("Appairage sans réponse")
+            if (!paired) throw PairingException("Appairage refusé")
         } finally {
             context.unregisterReceiver(receiver)
         }
@@ -223,5 +292,6 @@ class CameraBluetooth(private val context: Context) {
 
     private companion object {
         val EMPTY = ByteArray(0)
+        const val MAX_ATTEMPTS = 4
     }
 }

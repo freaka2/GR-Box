@@ -72,7 +72,7 @@ fun ConnectScreen(
             Text(state.step)
             OutlinedButton(onClick = onCancel) { Text("Annuler") }
         } else {
-            Text("Active le Bluetooth de l'appareil photo, puis connecte-toi.")
+            Text("Active le Bluetooth de l'appareil photo, puis connecte-toi. Il peut rester éteint si son Bluetooth est réglé sur « toujours ».")
             Button(onClick = onBluetooth, modifier = Modifier.fillMaxWidth()) { Text("Connecter mon GR") }
             Text(
                 "Connexion manuelle",

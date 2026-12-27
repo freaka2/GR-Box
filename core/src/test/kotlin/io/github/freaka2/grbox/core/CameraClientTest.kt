@@ -51,6 +51,16 @@ class CameraClientTest {
         assertEquals(listOf(PhotoKind.JPEG, PhotoKind.RAW, PhotoKind.VIDEO), client.photos().map { it.kind })
     }
 
+    @Test fun `follows the camera's 3000-file pages`() {
+        fun page(range: IntRange) = range.joinToString(
+            ",", """{"errCode":200,"dirs":[{"name":"100RICOH","files":[""", "]}]}",
+        ) { "\"R%07d.JPG\"".format(it) }
+        reply("/v1/photos", page(1..3000))
+        reply("/v1/photos?after=100RICOH/R0003000.JPG", page(3001..3005))
+        assertEquals(3005, client.photos().size)
+        assertEquals("R0003005.JPG", client.photos().last().file)
+    }
+
     @Test fun `reports camera errors and invalid answers`() {
         reply("/v1/photos", """{"errCode":500,"errMsg":"busy"}""")
         assertThrows(IOException::class.java) { client.photos() }

@@ -44,11 +44,18 @@ class CameraClient(
 
     /** Importable files, in the camera's order (oldest first). */
     fun photos(): List<Photo> {
-        val response = getJson("photos", PhotoListResponse.serializer())
-        checkCode(response.errCode, response.errMsg)
-        return response.dirs
-            .flatMap { dir -> dir.files.map { Photo(dir.name, it) } }
-            .filter { Photo.isSafeName(it.folder) && Photo.isSafeName(it.file) && it.kind != null }
+        val all = LinkedHashSet<Photo>()
+        var after: Photo? = null
+        while (true) {
+            val query = after?.let { "?after=${it.path}" }.orEmpty()
+            val response = getJson("photos$query", PhotoListResponse.serializer())
+            checkCode(response.errCode, response.errMsg)
+            val page = response.dirs.flatMap { dir -> dir.files.map { Photo(dir.name, it) } }
+            val grew = all.addAll(page)
+            after = page.lastOrNull()?.takeIf { Photo.isSafeName(it.folder) && Photo.isSafeName(it.file) }
+            if (page.size < PAGE_SIZE || !grew || after == null) break
+        }
+        return all.filter { Photo.isSafeName(it.folder) && Photo.isSafeName(it.file) && it.kind != null }
     }
 
     fun thumbnail(photo: Photo): ByteArray =
@@ -94,9 +101,11 @@ class CameraClient(
             connection.readTimeout = TIMEOUT_MS
             val status = connection.responseCode
             if (status != HttpURLConnection.HTTP_OK) throw IOException("L'appareil a répondu $status ($path)")
+            // Once read to the end, the connection is reused for the next request.
             return read(connection)
-        } finally {
+        } catch (e: Throwable) {
             connection.disconnect()
+            throw e
         }
     }
 
@@ -106,6 +115,7 @@ class CameraClient(
 
     private companion object {
         const val TIMEOUT_MS = 15_000
+        const val PAGE_SIZE = 3000 // The camera never lists more files at once.
         const val BUFFER_SIZE = 64 * 1024
     }
 }

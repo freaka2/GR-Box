@@ -18,6 +18,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -99,6 +100,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             publish(0)
             var error: String? = null
+            wifi.setFullSpeed(true)
             try {
                 // Oldest first, so that the gallery keeps the shooting order.
                 for (photo in photos.asReversed()) {
@@ -122,11 +124,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: IOException) {
                 error = e.message ?: "Transfert interrompu"
             } finally {
+                wifi.setFullSpeed(false)
                 val last = _state.value.progress
+                val link = wifi.describeLink()
                 _state.update { state ->
                     val summary = "$done sur ${photos.size} importées" +
                         (last?.let { " (%.1f Mo/s)".format(it.megabytesPerSecond) } ?: "")
-                    state.copy(progress = null, message = listOfNotNull(error, summary).joinToString("\n"))
+                    state.copy(progress = null, message = listOfNotNull(error, summary, link).joinToString("\n"))
                 }
             }
         }
@@ -140,6 +144,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         thumbnails.get(photo.path)?.let { return it }
         val camera = client ?: return null
         return thumbnailRequests.withPermit {
+            // The camera is slow: an import gets it all.
+            state.first { it.progress == null }
             withContext(Dispatchers.IO) {
                 try {
                     val data = camera.thumbnail(photo)
