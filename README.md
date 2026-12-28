@@ -16,7 +16,8 @@ Pentax KF (en Wi-Fi seulement, pas encore testé). Projet non officiel, sans lie
    se reconnecte et reprend à la photo interrompue.
 
 Un seul bouton peut enchaîner le tout : connexion, import des nouvelles photos (ou des JPEG seulement),
-extinction du GR. Une photo supprimée du téléphone mais encore sur la carte compte comme nouvelle.
+extinction du GR. Une photo déjà importée puis supprimée du téléphone n'est
+pas reprise ; elle reste importable en la sélectionnant.
 
 **Recipes**
 

@@ -75,6 +75,7 @@ class CameraSession(private val application: Application) {
         }
     }
     private val gallery = Gallery(application)
+    private val history = ImportHistory(application)
     private val thumbnails = LruCache<String, Bitmap>(300)
     private val thumbnailRequests = Semaphore(2)
     private var client: CameraClient? = null
@@ -151,10 +152,11 @@ class CameraSession(private val application: Application) {
             val camera = openClient(network)
             showStep("Lecture de la liste des photos…")
             val loaded = withContext(Dispatchers.IO) {
+                val photos = camera.photos().asReversed()
                 UiState(
                     camera = camera.props(),
-                    photos = camera.photos().asReversed(),
-                    imported = gallery.importedPaths(),
+                    photos = photos,
+                    imported = history.update(_type.value, photos.mapTo(HashSet()) { it.path }, gallery.importedPaths()),
                     message = bluetooth.screenOffResult.takeIf { manualCredentials == null },
                     working = _state.value.working,
                 )
@@ -231,6 +233,7 @@ class CameraSession(private val application: Application) {
                         }
                     }
                     done++
+                    history.add(_type.value, photo.path)
                     _state.update { it.copy(imported = it.imported + photo.path) }
                     publish(0)
                 },
