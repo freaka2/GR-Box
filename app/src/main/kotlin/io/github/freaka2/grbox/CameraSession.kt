@@ -103,24 +103,24 @@ class CameraSession(private val application: Application) {
         _state.update { it.copy(message = null) }
     }
 
-    fun connectWithBluetooth(screenOff: Boolean) =
+    fun connectWithBluetooth() =
         connect {
             manualCredentials = null
-            bluetooth.startWifi(screenOff, ::showStep)
+            bluetooth.startWifi(::showStep)
         }
 
     fun connectManually(ssid: String, passphrase: String) =
         connect { WifiCredentials(ssid.trim(), passphrase.trim()).also { manualCredentials = it } }
 
     /** Connects, imports what is new and turns the camera off, with nothing else to press. */
-    fun importNewAndPowerOff(screenOff: Boolean, jpegOnly: Boolean) {
+    fun importNewAndPowerOff(jpegOnly: Boolean) {
         if (disconnecting || job?.isActive == true) return
         job = scope.launch {
             _state.value = UiState(step = "Connexion…", working = true)
             // Now rather than with the import: Android wants the app to be on screen.
             TransferService.start(application)
             manualCredentials = null
-            if (!open { bluetooth.startWifi(screenOff, ::showStep) }) return@launch
+            if (!open { bluetooth.startWifi(::showStep) }) return@launch
             val photos = newPhotos(_state.value.photos, _state.value.imported, jpegOnly)
             if (photos.isEmpty()) {
                 val what = if (jpegOnly) "Aucun nouveau JPEG." else "Aucune nouvelle photo."
@@ -157,7 +157,7 @@ class CameraSession(private val application: Application) {
                     camera = camera.props(),
                     photos = photos,
                     imported = history.update(_type.value, photos.mapTo(HashSet()) { it.path }, gallery.importedPaths()),
-                    message = bluetooth.screenOffResult.takeIf { manualCredentials == null },
+                    message = bluetooth.screenOffFailure.takeIf { manualCredentials == null },
                     working = _state.value.working,
                 )
             }
@@ -182,7 +182,7 @@ class CameraSession(private val application: Application) {
             val lines = listOfNotNull(
                 reason,
                 "Ton téléphone est déjà sur un autre Wi-Fi : déconnecte-le, puis réessaie.".takeIf { otherWifi },
-                bluetooth.screenOffResult.takeIf { manualCredentials == null },
+                bluetooth.screenOffFailure.takeIf { manualCredentials == null },
             )
             _state.value = UiState(message = lines.joinToString("\n"), offerWifiSettings = otherWifi)
             return false
@@ -261,6 +261,7 @@ class CameraSession(private val application: Application) {
                 "$cameraName s'était éteint tout seul : $asleep fois".takeIf { asleep > 0 },
                 "Connexion perdue. Reconnecte-toi : l'import reprendra avec les photos restantes."
                     .takeIf { result.lost },
+                bluetooth.screenOffFailure.takeIf { manualCredentials == null },
                 wifi.describeLink(),
             )
             // Stay at work until the camera has been dealt with.

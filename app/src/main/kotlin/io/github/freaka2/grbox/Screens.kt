@@ -65,8 +65,6 @@ fun ConnectScreen(
     /** The network typed in last time for this camera. */
     savedNetwork: WifiCredentials?,
     onType: (CameraType) -> Unit,
-    screenOff: Boolean,
-    onScreenOff: (Boolean) -> Unit,
     jpegOnly: Boolean,
     onJpegOnly: (Boolean) -> Unit,
     onImportNew: () -> Unit,
@@ -107,7 +105,6 @@ fun ConnectScreen(
                 OutlinedButton(onClick = onBluetooth, modifier = Modifier.fillMaxWidth()) {
                     Text("Connecter mon GR et choisir")
                 }
-                SwitchRow("Garder l'écran du GR éteint (expérimental)", screenOff, onScreenOff)
                 Text(
                     "Connexion manuelle",
                     style = MaterialTheme.typography.titleMedium,

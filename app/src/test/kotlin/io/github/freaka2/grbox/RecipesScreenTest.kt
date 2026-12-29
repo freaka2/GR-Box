@@ -123,7 +123,7 @@ class RecipesScreenTest {
         compose.setContent {
             GrBoxTheme {
                 ConnectScreen(
-                    UiState(), CameraType.KF, CameraSettings(app).network(CameraType.KF), {}, false, {}, false, {}, {}, {},
+                    UiState(), CameraType.KF, CameraSettings(app).network(CameraType.KF), {}, false, {}, {}, {},
                     { ssid, passphrase -> used = WifiCredentials(ssid, passphrase) }, {},
                 )
             }
@@ -140,7 +140,7 @@ class RecipesScreenTest {
         compose.setContent {
             GrBoxTheme {
                 ConnectScreen(
-                    UiState(), CameraType.GR, null, {}, false, {}, jpegOnly, { jpegOnly = it }, { imports++ }, {},
+                    UiState(), CameraType.GR, null, {}, jpegOnly, { jpegOnly = it }, { imports++ }, {},
                     { _, _ -> }, {},
                 )
             }

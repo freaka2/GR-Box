@@ -9,7 +9,8 @@ Pentax KF (en Wi-Fi seulement, pas encore testé). Projet non officiel, sans lie
 
 **Photos** (testé sur un vrai GR, allumé ou éteint avec le Bluetooth sur « toujours » : environ 3,5 Mo/s)
 
-1. Bluetooth : recherche du GR, appairage, réveil s'il est éteint, activation de son Wi-Fi.
+1. Bluetooth : recherche du GR, appairage, activation de son Wi-Fi. S'il est éteint, son écran le reste :
+   le GR n'est réveillé que s'il refuse.
 2. Wi-Fi : connexion au réseau du GR, le téléphone gardant ses données mobiles.
 3. Import des nouveaux JPEG, RAW (DNG, PEF) et MOV dans `Pictures/GR-Box` et `Movies/GR-Box`, y compris téléphone
    verrouillé, avec extinction du GR à la fin si on le demande. Après une coupure, l'import

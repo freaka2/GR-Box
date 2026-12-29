@@ -42,7 +42,6 @@ class MainActivity : ComponentActivity() {
             val notifications = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestMultiplePermissions(),
             ) {}
-            var screenOff by rememberSaveable { mutableStateOf(false) }
             var jpegOnly by remember { mutableStateOf(session.settings.jpegOnly) }
             var importNew by rememberSaveable { mutableStateOf(false) }
             val permissions = rememberLauncherForActivityResult(
@@ -50,9 +49,9 @@ class MainActivity : ComponentActivity() {
             ) { granted ->
                 if (granted.filterKeys { it in BLUETOOTH_PERMISSIONS }.values.all { it }) {
                     if (importNew) {
-                        session.importNewAndPowerOff(screenOff, jpegOnly)
+                        session.importNewAndPowerOff(jpegOnly)
                     } else {
-                        session.connectWithBluetooth(screenOff)
+                        session.connectWithBluetooth()
                     }
                 } else {
                     session.showMessage("Autorisation Bluetooth refusée. Tu peux te connecter manuellement.")
@@ -76,8 +75,6 @@ class MainActivity : ComponentActivity() {
                                         type = type,
                                         savedNetwork = remember(type) { session.settings.network(type) },
                                         onType = session::selectType,
-                                        screenOff = screenOff,
-                                        onScreenOff = { screenOff = it },
                                         jpegOnly = jpegOnly,
                                         onJpegOnly = {
                                             jpegOnly = it
